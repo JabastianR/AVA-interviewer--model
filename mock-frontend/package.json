@@ -1,0 +1,31 @@
+{
+  "name": "mock-live-frontend",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "server": "node server.js",
+    "start": "concurrently \"npm run server\" \"npm run dev\""
+  },
+  "dependencies": {
+    "@heygen/liveavatar-web-sdk": "^0.0.20",
+    "@livekit/components-react": "^2.9.0",
+    "@livekit/components-styles": "^1.1.3",
+    "@monaco-editor/react": "^4.7.0",
+    "@open-avatar/livekit-react": "^0.1.1",
+    "livekit-client": "^2.13.0",
+    "lucide-react": "^1.41.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.185.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.0",
+    "concurrently": "^9.0.0",
+    "dotenv": "^16.4.5",
+    "livekit-server-sdk": "^2.11.0",
+    "vite": "^6.0.0"
+  }
+}

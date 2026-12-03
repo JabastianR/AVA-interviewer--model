@@ -1,0 +1,109 @@
+# Ava (body)  +  Live Mock Interview (brain)  — one stack.
+#   Start:  docker compose up -d --build --wait        Open:  http://localhost:8080
+name: ava-suite
+
+services:
+  # ───────── 1. GATEWAY — the single door (nginx); also serves the original Mock-Live React room at /classic/ ─────────
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: ava-gateway
+    restart: unless-stopped
+    ports:
+      - "${PUBLIC_PORT:-8080}:80"
+    depends_on:
+      ava:
+        condition: service_healthy
+      brain:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+
+  # ───────── 2. AVA — the BODY and the interview room: avatar, voice, camera, code workspace, report ─────────
+  ava:
+    build: ./ava
+    container_name: ava-body
+    restart: unless-stopped
+    env_file: ./ava/.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DATA_DIR: /data
+      LIVE_INTERVIEW: "true"      # shows the "🎯 Live Interview" button: Ava runs the interview with the brain
+      TRUST_PROXY: "true"
+      ACCESS_PASSWORD: ${ACCESS_PASSWORD:-}
+    volumes:
+      - ava-data:/data
+      - ava-knowledge:/app/knowledge
+    expose:
+      - "8000"
+
+  # ───────── 3. BRAIN — Mock-Live interview engine behind Ava (FastAPI + Gemini + Whisper) ─────────
+  brain:
+    build: ./brain
+    container_name: ava-brain
+    restart: unless-stopped
+    env_file: ./brain/.env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      CHROMA_SERVER_HOST: chroma
+      CHROMA_SERVER_PORT: "8000"
+      JUDGE0_URL: ${JUDGE0_URL:-http://judge0:2358}   # not running by default -> the built-in code runner is used
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    depends_on:
+      redis:
+        condition: service_healthy
+      chroma:
+        condition: service_healthy
+    expose:
+      - "9001"
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  # ───────── 4. REDIS — live interview state (survives restarts) ─────────
+  redis:
+    image: redis:7-alpine
+    container_name: ava-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-16379}:6379"   # only your own PC can reach it. Unusual port on purpose: 6379 is often taken by another Redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ───────── 5. CHROMADB — vector memory: your resume chunks, searched while Ava asks questions ─────────
+  chroma:
+    image: chromadb/chroma:1.5.9    # keep equal to chromadb==... in brain/requirements.txt
+    container_name: ava-chroma
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+    volumes:
+      - chroma-data:/data
+    ports:
+      - "127.0.0.1:${CHROMA_HOST_PORT:-18001}:8000"  # http://localhost:18001/api/v2/heartbeat (8001 is often taken by another Chroma/app)
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/8000'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  ava-data:
+  ava-knowledge:
+  redis-data:
+  chroma-data:

@@ -1,0 +1,6 @@
+.env
+node_modules
+usage.json
+feedback.jsonl
+__pycache__
+avatar.json

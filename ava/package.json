@@ -1,0 +1,17 @@
+{
+  "name": "pro-avatar",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "esbuild src/main.js --bundle --minify --format=iife --outfile=app.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@heygen/liveavatar-web-sdk": "^0.0.20",
+    "esbuild": "^0.28.2"
+  }
+}

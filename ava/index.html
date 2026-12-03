@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ava - AI Mock Interviewer</title>
+<style>
+:root{--bg:#0a101d;--card:#111a2e;--line:#243253;--tx:#e8eef9;--mut:#8f9cba;--acc:#2dd4bf;--bad:#f87171}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--tx);font-family:Inter,"Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 22px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;font-weight:650}
+h1 span{color:var(--mut);font-weight:400;font-size:14px;margin-left:8px}
+.hr{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#meter{font-size:13px;color:var(--mut)}
+#status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+#dot{width:10px;height:10px;border-radius:50%;background:#5b6784}
+#dot.ok{background:var(--acc)}#dot.wait{background:#fbbf24}
+main{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(320px,1fr);gap:20px;padding:18px 22px;max-width:1680px;margin:0 auto;align-items:start}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:12px}header{padding:10px 12px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+#stage{position:relative;aspect-ratio:16/9;max-height:calc(100vh - 185px);width:100%;background:radial-gradient(circle at 50% 30%,#1b2a55,#05080f 75%)}
+@media(max-width:760px){#stage{max-height:none}}
+video{width:100%;height:100%;object-fit:cover;display:none}
+video.live{display:block}
+#ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);padding:20px;text-align:center}
+video.live+#ph{display:none}
+#voiceStage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 35%,#1a2e5a,#080e1c 78%)}
+.ava-ring{width:136px;height:136px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#192b52,#0f1a33);border:2px solid #2b4275;box-shadow:0 0 0 0 rgba(45,212,191,0);transition:border-color .2s,box-shadow .2s,transform .2s}
+#voiceStage.talking .ava-ring{border-color:var(--acc);animation:avaPulse 1.2s ease-in-out infinite}
+.ava-wave{display:flex;align-items:center;gap:5px;height:22px}
+.ava-wave i{display:block;width:4px;height:6px;border-radius:4px;background:var(--mut);transition:background .2s}
+#voiceStage.talking .ava-wave i{background:var(--acc);animation:avaBar .75s ease-in-out infinite}
+#voiceStage.talking .ava-wave i:nth-child(2){animation-delay:.12s}
+#voiceStage.talking .ava-wave i:nth-child(3){animation-delay:.24s}
+#voiceStage.talking .ava-wave i:nth-child(4){animation-delay:.36s}
+#voiceStage.talking .ava-wave i:nth-child(5){animation-delay:.18s}
+.ava-title{font-size:17px;font-weight:650;color:var(--tx)}
+.ava-sub{font-size:13px;color:var(--mut);max-width:380px}
+@keyframes avaPulse{0%,100%{box-shadow:0 0 0 0 rgba(45,212,191,.35);transform:scale(1)}50%{box-shadow:0 0 0 18px rgba(45,212,191,0);transform:scale(1.03)}}
+@keyframes avaBar{0%,100%{height:6px}50%{height:20px}}
+#banner{position:absolute;left:12px;right:12px;bottom:12px;background:#0a101dee;border:1px solid var(--acc);border-radius:10px;padding:10px 14px;text-align:center;font-size:14px;cursor:pointer;z-index:4}
+#caps{position:absolute;left:8%;right:8%;bottom:14px;text-align:center;z-index:3;pointer-events:none}
+#caps span{display:inline-block;background:#000b;color:#fff;padding:6px 12px;border-radius:8px;font-size:clamp(14px,1.6vw,22px);line-height:1.4}
+#ctl{position:absolute;top:10px;right:10px;display:flex;gap:6px;z-index:5}
+#ctl button{padding:6px 10px;background:#0a101dcc}
+#ctl button.on{border-color:var(--acc);color:var(--acc)}
+#stopTalk{border-color:var(--bad)!important;color:var(--bad)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px}
+button,select,input[type=text]{background:#16233f;color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font:inherit;font-size:14px}
+button{cursor:pointer;font-weight:600}
+button:hover:not(:disabled){border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible,#log:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+label{font-size:13px;color:var(--mut)}
+#mic.off{color:var(--bad);border-color:var(--bad)}
+#chat{display:flex;flex-direction:column;height:calc(100vh - 110px);min-height:340px}
+@media(max-width:760px){#chat{height:70vh}}
+#tools{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
+#tools b{flex:1;font-size:14px}
+#tools button{padding:5px 9px;font-size:13px}
+#kb{padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;max-height:34%;overflow:auto}
+#kb .doc{display:flex;justify-content:space-between;align-items:center;padding:3px 0;color:var(--tx)}
+#kb .doc button{padding:1px 7px;font-size:12px}
+#kb p{margin:6px 0 0;color:var(--mut)}
+#log{flex:1;min-height:0;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;font-size:15px;line-height:1.5;scrollbar-width:thin;scrollbar-color:#33437f transparent}
+.m{max-width:88%;padding:9px 13px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.me{align-self:flex-end;background:#1d3a6b}
+.ai{align-self:flex-start;background:#1a2745;border:1px solid var(--line)}
+.sys{align-self:center;color:var(--mut);font-size:13px;text-align:center}
+.card-msg{align-self:flex-start;background:#0f2a2e;border:1px solid #1f5f5a;white-space:normal}
+.card-msg b{display:block;margin-bottom:2px}
+.meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;white-space:normal}
+.chip{font-size:12px;padding:2px 8px;border-radius:99px;background:#16233f;border:1px solid var(--line);color:var(--mut)}
+.fb{padding:1px 7px;font-size:12px;background:transparent}
+.fb.sel{border-color:var(--acc)}
+#sug{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 8px}
+#sug button{font-size:13px;font-weight:500;padding:5px 10px;border-radius:99px}
+#row{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}
+/* ---- live interview (Ava is the interviewer, Mock-Live is her brain) ---- */
+#liveBtn{background:var(--acc);color:#04201c;border-color:var(--acc)}
+#liveEnd{border-color:var(--bad);color:var(--bad)}
+#liveTimer{font-size:13px;color:var(--acc);font-variant-numeric:tabular-nums}
+#camBtn.on{border-color:var(--acc);color:var(--acc)}
+#livePanel{padding:12px;border-bottom:1px solid var(--line);display:grid;gap:8px;font-size:13px}
+#livePanel .r{display:flex;gap:8px;flex-wrap:wrap}
+#livePanel .r>*{flex:1;min-width:130px}
+#livePanel input[type=text],#livePanel select{width:100%}
+#livePanel p{margin:0;color:var(--mut)}
+#sbar{position:absolute;left:10px;top:10px;right:210px;z-index:5;display:flex;gap:5px;flex-wrap:wrap;align-items:center;pointer-events:none}
+#sbar .ph{font-size:11px;padding:2px 9px;border-radius:99px;background:#0a101dcc;border:1px solid var(--line);color:var(--mut)}
+#sbar .ph.now{border-color:var(--acc);color:var(--acc);font-weight:700}
+#sbar .ph.done{color:#6b7da8}
+#sbar .chip{background:#0a101dcc;font-size:11px}
+#sbar .chip.warn{border-color:var(--bad);color:var(--bad)}
+#brainBox{position:absolute;left:10px;top:44px;z-index:5;width:210px;background:#0a101dd9;border:1px solid var(--line);border-radius:10px;font-size:12px}
+#brainBox header{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border:0;font-weight:700;color:var(--acc);gap:6px}
+#brainBox header button{padding:0 6px;font-size:12px;background:transparent}
+#brainBody{padding:0 8px 8px;display:grid;gap:3px}
+#brainBody .br{display:flex;justify-content:space-between;gap:8px;color:var(--mut)}
+#brainBody .br b{color:var(--tx);font-weight:600;text-align:right;overflow-wrap:anywhere}
+#camBox{position:absolute;right:10px;bottom:56px;z-index:5;width:150px;aspect-ratio:4/3;border-radius:10px;overflow:hidden;border:1px solid var(--acc);background:#000}
+#camBox video{display:block;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#codeWs{display:flex;flex-direction:column;gap:8px;padding:12px;height:calc(100vh - 110px);min-height:420px}
+#codeWs[hidden]{display:none}
+#codeHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#codeHead b{flex:1;font-size:15px}
+#codeClock{font-variant-numeric:tabular-nums;color:var(--acc);font-size:13px}
+#codeClock.warn{color:var(--bad)}
+#codeDesc{font-size:13px;color:#cbd6ee;white-space:pre-wrap;max-height:26%;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;background:#0c1426}
+#monacoHost,#codeEd{flex:1;min-height:180px;border:1px solid var(--line);border-radius:9px}
+#codeEd{background:#0a101d;color:#e8eef9;padding:8px;font:13px/1.45 Consolas,Menlo,monospace;tab-size:4;resize:none}
+#codeBtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#codeBtns button{padding:6px 12px;font-size:13px}
+#codeAlert{font-size:12px;color:#fbbf24}
+#codeOut{margin:0;font:12px/1.4 Consolas,Menlo,monospace;color:#cfe3ff;white-space:pre-wrap;max-height:22%;overflow:auto;min-height:34px}
+body.coding main{grid-template-columns:minmax(280px,.8fr) minmax(0,2.2fr) minmax(300px,.9fr)}
+body.coding #stage{aspect-ratio:4/3}
+@media(max-width:1100px){body.coding main{grid-template-columns:1fr}#codeWs{height:auto}}
+.report{max-width:100%;display:grid;gap:4px;font-size:14px}
+.rp-top{display:flex;gap:14px;align-items:center;margin:4px 0}
+.rp-big{font-size:34px;font-weight:800;color:var(--acc)}
+.rp-verdict{color:var(--mut);font-size:13px}
+.rp-row{display:grid;grid-template-columns:72px 1fr 34px;gap:8px;align-items:center}
+.rp-bar{height:7px;border-radius:9px;background:#16233f;overflow:hidden}
+.rp-bar i{display:block;height:100%;background:var(--acc)}
+.rp-h{margin-top:8px;font-weight:700;color:var(--acc);font-size:13px}
+a.rp-pdf{display:inline-block;margin-top:10px;color:var(--acc);font-weight:700}
+
+#txt{flex:1;min-width:0}
+</style></head>
+<body>
+<header>
+  <h1>Ava <span>AI Mock Interviewer</span></h1>
+  <div class="hr">
+    <select id="role" aria-label="Role"></select>
+    <select id="lang" aria-label="Language"></select>
+    <span id="meter" title="Live avatar status and usage"></span>
+    <div id="status"><span id="dot"></span><span id="st">Connecting…</span></div>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <div id="stage">
+      <video id="video" autoplay playsinline></video>
+      <div id="ph">Ava is connecting…</div>
+      <div id="voiceStage" hidden>
+        <div class="ava-ring" aria-hidden="true">
+          <svg width="74" height="74" viewBox="0 0 64 64" fill="none">
+            <circle cx="32" cy="23" r="11" stroke="#e8eef9" stroke-width="2.5"/>
+            <path d="M13 52c2.8-9.5 10.1-14 19-14s16.2 4.5 19 14" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="ava-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="ava-title">Ava · Senior Interviewer</div>
+        <div class="ava-sub">Built-in Voice Interviewer active (no video credits needed). Speak or type your answers anytime.</div>
+      </div>
+      <div id="ctl">
+        <button id="stopTalk" hidden title="Stop Ava talking">⏹ Stop</button>
+        <button id="modeBtn" title="Switch between LiveAvatar video and built-in Voice mode">🎙 Voice Mode</button>
+        <button id="cc" class="on" title="Captions" aria-pressed="true">CC</button>
+        <button id="fit" title="Fill or fit the picture" aria-pressed="false">Fit</button>
+        <button id="full" title="Fullscreen">⛶</button>
+      </div>
+      <div id="caps" hidden><span></span></div>
+      <div id="banner" hidden></div>
+      <div id="sbar" hidden></div>
+      <div id="brainBox" hidden><header><span>🧠 Ava's brain</span><button id="brainToggle" title="Show / hide">▾</button></header><div id="brainBody"></div></div>
+      <div id="camBox" hidden><video id="camVid" autoplay muted playsinline></video></div>
+    </div>
+    <div class="bar">
+      <button id="mic" aria-pressed="false">🎤 Mic on</button>
+      <select id="stt" aria-label="Voice recognition" hidden><option value="browser">Voice: Browser</option><option value="whisper">Voice: Whisper (more accurate)</option></select>
+      <label title="Lets you talk over Ava. Use headphones with the Browser voice option."><input type="checkbox" id="barge"> Interrupt me (headphones)</label>
+    </div>
+  </section>
+  <section class="card" id="codeWs" hidden>
+    <div id="codeHead"><b id="codeTitle">Coding challenge</b><span id="codeClock"></span>
+      <select id="codeLangSel" aria-label="Language"><option value="python">Python 3</option><option value="javascript">JavaScript</option><option value="java">Java</option><option value="cpp">C++</option><option value="c">C</option></select></div>
+    <div id="codeDesc"></div>
+    <div id="monacoHost" hidden></div>
+    <textarea id="codeEd" spellcheck="false" aria-label="Code editor"></textarea>
+    <div id="codeBtns"><button id="codeRun">▶ Run tests</button><button id="codeSubmit">✔ Submit</button><button id="codeHint">💡 Hint</button><span id="codeAlert"></span></div>
+    <pre id="codeOut"></pre>
+  </section>
+  <section class="card" id="chat">
+    <div id="tools"><b>Interview</b>
+      <span id="liveTimer" hidden></span>
+      <button id="liveBtn" hidden title="Ava runs a full live mock interview from your resume: technical, coding and HR rounds, then a scored report">🎯 Live Interview</button>
+      <button id="camBtn" hidden title="Show / hide your camera preview">📷</button>
+      <button id="liveSkip" hidden title="Skip this question">⏭</button>
+      <button id="liveEnd" hidden title="End the interview and get the report">⏹ End</button>
+      <button id="kbBtn" title="Upload your resume or job description">📄 Resume / Docs</button>
+      <button id="dl" title="Download the interview transcript">⬇</button>
+      <button id="clear" title="Start a fresh interview">🗑</button>
+    </div>
+    <div id="kb" hidden>
+      <div id="kbList"></div>
+      <input id="kbFile" type="file" accept=".txt,.md,.pdf" hidden>
+      <button id="kbAdd">＋ Add resume or doc</button>
+      <p>Upload your resume or job description (.txt, .md, .pdf) so Ava grills you on it.</p>
+    </div>
+    <div id="livePanel" hidden>
+      <div class="r"><input id="liveName" type="text" placeholder="Your name" aria-label="Your name"><input id="liveRole" type="text" placeholder="Role (e.g. AI/ML Intern)" aria-label="Role" value="AI/ML Intern"></div>
+      <div class="r">
+        <select id="liveDept" aria-label="Department">
+          <option value="AI_ML">AI &amp; Machine Learning</option><option value="CSE">Computer Science</option><option value="IT">Information Technology</option>
+          <option value="AIDS">AI &amp; Data Science</option><option value="CYBER">Cybersecurity</option><option value="ECE">Electronics &amp; Communication</option>
+          <option value="EEE">Electrical &amp; Electronics</option><option value="MECH">Mechanical</option><option value="CIVIL">Civil</option>
+        </select>
+        <input id="liveDeptOther" type="text" placeholder="…or type another department" aria-label="Other department">
+      </div>
+      <div class="r"><input id="liveResume" type="file" accept=".pdf" aria-label="Resume PDF"></div>
+      <p>Upload your resume (PDF). Ava reads it and interviews you about it: about an hour of technical, coding and HR questions, then a scored report. Allow the microphone and camera, or type your answers.</p>
+      <div class="r"><button id="liveStart">Start interview</button><button id="liveCancel">Cancel</button></div>
+    </div>
+    <div id="log" aria-live="polite" tabindex="0"></div>
+    <div id="sug"></div>
+    <div id="row">
+      <input id="txt" type="text" placeholder="Answer or type a message…" aria-label="Message">
+      <button id="go">Send</button>
+    </div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body></html>
