@@ -1,9 +1,9 @@
 # Build context = repository root (see docker-compose.yml)
 FROM node:20-alpine AS build
 WORKDIR /app
-COPY mock-frontend/package.json mock-frontend/package-lock.json ./
+COPY frontend/classic-room/package.json frontend/classic-room/package-lock.json ./
 RUN npm ci
-COPY mock-frontend/ ./
+COPY frontend/classic-room/ ./
 ENV VITE_SAME_ORIGIN=true VITE_BASE=/classic/
 RUN npx vite build
 

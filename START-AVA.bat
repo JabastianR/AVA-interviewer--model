@@ -9,12 +9,8 @@ echo  ===============================================
 echo.
 
 rem ---- 1. keys present?
-if not exist "ava\.env" (
-  echo  ava\.env is missing. Copy ava\.env.example to ava\.env and paste your keys, then run this again.
-  pause & exit /b 1
-)
-if not exist "brain\.env" (
-  echo  brain\.env is missing. Copy brain\.env.example to brain\.env and paste your keys, then run this again.
+if not exist "config\api-keys.env" (
+  echo  config\api-keys.env is missing. Copy config\api-keys.env.example to config\api-keys.env and paste your keys, then run this again.
   pause & exit /b 1
 )
 

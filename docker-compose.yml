@@ -25,10 +25,14 @@ services:
 
   # ───────── 2. AVA — the BODY and the interview room: avatar, voice, camera, code workspace, report ─────────
   ava:
-    build: ./ava
+    build:
+      context: .
+      dockerfile: backend/ava-server/Dockerfile
     container_name: ava-body
     restart: unless-stopped
-    env_file: ./ava/.env
+    env_file:
+      - ./config/api-keys.env
+      - ./config/ava-settings.env
     environment:
       HOST: 0.0.0.0
       PORT: "8000"
@@ -44,10 +48,14 @@ services:
 
   # ───────── 3. BRAIN — Mock-Live interview engine behind Ava (FastAPI + Gemini + Whisper) ─────────
   brain:
-    build: ./brain
+    build:
+      context: .
+      dockerfile: backend/interview-engine/Dockerfile
     container_name: ava-brain
     restart: unless-stopped
-    env_file: ./brain/.env
+    env_file:
+      - ./config/api-keys.env
+      - ./config/engine-settings.env
     environment:
       REDIS_URL: redis://redis:6379/0
       CHROMA_SERVER_HOST: chroma
@@ -85,7 +93,7 @@ services:
 
   # ───────── 5. CHROMADB — vector memory: your resume chunks, searched while Ava asks questions ─────────
   chroma:
-    image: chromadb/chroma:1.5.9    # keep equal to chromadb==... in brain/requirements.txt
+    image: chromadb/chroma:1.5.9    # keep equal to chromadb==... in backend/interview-engine/requirements.txt
     container_name: ava-chroma
     restart: unless-stopped
     environment:

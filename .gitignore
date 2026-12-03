@@ -1,4 +1,15 @@
+# ---- SECRETS: never commit ----
+config/api-keys.env
 .env
 **/.env
+
+# ---- generated / local ----
 node_modules/
+dist/
 __pycache__/
+*.pyc
+scratch/
+models_cache/
+usage.json
+feedback.jsonl
+avatar.json

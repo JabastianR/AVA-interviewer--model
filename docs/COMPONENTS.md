@@ -8,7 +8,7 @@ Containers: gateway · ava-body · ava-brain · redis · chroma (see README).
 nginx: `/` and Ava's API go to Ava, `/api/interview/*` and `/ws/*` to the brain, `/classic/` serves the original React room. WebSocket timeout 65 min, chat streaming unbuffered, shared password via Ava (`auth_request`).
 
 ## Brain (FastAPI) – `brain/`
-| File | Job |
+| File (in `backend/interview-engine/` or `ai/`) | Job |
 |---|---|
 | `app.py` | REST + `/ws/interview/{id}` turn loop; startup of Redis/Mongo/Chroma/Whisper; `/api/health` |
 | `agents/graph.py` | State machine INIT → INTRO → TECHNICAL (8) → CODING → HR (3) → COMPLETED; end conditions (time, idle, disconnect) |
@@ -29,7 +29,7 @@ nginx: `/` and Ava's API go to Ava, `/api/interview/*` and `/ws/*` to the brain,
 | `models/*` | Session state and evaluation schemas |
 | `debug_router.py` | `/debug/*` inspection endpoints (not exposed through the gateway) |
 
-## Mock-Live room (React) – `mock-frontend/src`
+## Mock-Live room (React) – `frontend/classic-room/src`
 | Component | Job |
 |---|---|
 | `App.jsx` | start → interview → end flow |
@@ -48,11 +48,11 @@ nginx: `/` and Ava's API go to Ava, `/api/interview/*` and `/ws/*` to the brain,
 | `hooks/useInterview` | WebSocket, audio playback, mic recording, barge-in, VAD turn-taking, timers, proctoring |
 | `hooks/useLiveTranscription` | browser SpeechRecognition live captions |
 | `ui/*` | shared small UI pieces |
-| **new** `AvaAvatarDock`, `ava/avaAvatar.js` | Ava's face docked into the room (see HOW_IT_WORKS) |
+| **new** `AvaAvatarDock`, `ava/avaAvatar.js` (inside classic-room/src) | Ava's face docked into the room (see HOW_IT_WORKS) |
 | `server.js` | legacy LiveKit token helper, unused in Docker |
 
-## Ava – `ava/`
+## Ava server – `backend/ava-server/`  (page: `frontend/ava-ui/`)
 `server.py` (stdlib server: HeyGen session token, credits cap, Groq chat/STT, documents), `src/main.js` → `app.js` (her original page), `personas/`, `knowledge/`.
 
-## Ava page additions – `ava/src/interview.js` + `ava/index.html`
+## Ava page additions – `frontend/ava-ui/src/interview.js` + `frontend/ava-ui/index.html`
 Setup form, WebSocket client, session bar, brain panel, camera preview, Monaco code workspace with 15-minute clock, anti-cheat telemetry, skip/end, reconnect, full report card with PDF link.

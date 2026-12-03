@@ -21,7 +21,7 @@ scores your answers and writes the report. Every Mock-Live feature is on her scr
 
 ## What changed in the brain: it now sounds like a person
 Questions used to feel samey because every prompt forced one 25-word shape with the same sample openers, the "last answer" it
-reacted to was often the previous one, and skip/rephrase lines were fixed strings. Now (`brain/agents/human_voice.py`):
+reacted to was often the previous one, and skip/rephrase lines were fixed strings. Now (`ai/agents/human_voice.py`):
 - Ava has one consistent personality and speaking style (contractions, curiosity, honest reactions).
 - Each question uses a rotating **move** (resume story, why-decision, debug scenario, trade-off, what-if, quick check, push-back, build on what you just said ...), chosen from your last score and the topic, never repeating the last three.
 - She **reacts differently** each time (sometimes not at all), at a **random length** (short quick-check to a two-sentence scenario).
@@ -41,7 +41,7 @@ reacted to was often the previous one, and skip/rephrase lines were fixed string
 ## Step by step
 1. **Install Docker Desktop** (WSL 2 on Windows), start it, wait for *Engine running*. Give Docker 6 GB RAM or more; keep 12 GB disk free.
 2. **Unzip** `ava-suite.zip` to a short path such as `C:\ava-suite`.
-3. **Keys** are already in `ava\.env` (Groq, HeyGen) and `brain\.env` (Gemini, MongoDB). Rotate the keys from your earlier zips.
+3. **Keys:** open `config\api-keys.env`. Your Gemini, Groq, HeyGen and MongoDB keys are already in it (one file for all keys). Rotate the keys from your earlier zips. Settings that are not secret are in `config\ava-settings.env` and `config\engine-settings.env`.
 4. **Double-click `START-AVA.bat`.** First run 15 to 30 minutes (about 5 GB). It opens http://localhost:8080 when everything is healthy.
 5. In **Chrome or Edge** allow microphone and camera. Click **🎯 Live Interview**, fill the form, choose your resume PDF, **Start interview**.
 6. Answer by voice or typing. In the coding round the workspace opens beside Ava: write code, ▶ Run tests, ✔ Submit, 💡 Hint.
@@ -56,9 +56,9 @@ reacted to was often the previous one, and skip/rephrase lines were fixed string
 | Port already allocated | `docker ps`, `docker stop <name>`, or change ports in `.env` (see `.env.example`) |
 | No "Live Interview" button | `ava-body` not running with `LIVE_INTERVIEW=true`; check `docker compose ps` |
 | "Could not start the interview" | `ava-brain` not healthy yet (first start 1 to 3 min) or `GEMINI_API_KEY` invalid: `LOGS.bat` |
-| Ava's video is off | Voice mode takes over automatically; check `LIVEAVATAR_API_KEY` / credits in `ava\.env` |
+| Ava's video is off | Voice mode takes over automatically; check `LIVEAVATAR_API_KEY` / credits in `config\api-keys.env` |
 | She does not hear you | Chrome or Edge, allow the mic, or switch Voice to Whisper |
 | Monaco editor does not load | You are offline: a plain code box is used instead |
 
 Public link: set `ACCESS_PASSWORD` in `.env` first, then tunnel port 8080.
-More: `docs/HOW_IT_WORKS.md`, `docs/COMPONENTS.md`, `docs/CHANGES.md`.
+Folder map: `PROJECT-STRUCTURE.md`. More: `docs/HOW_IT_WORKS.md`, `docs/COMPONENTS.md`, `docs/CHANGES.md`.

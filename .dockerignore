@@ -1,8 +1,14 @@
+# Applies to every image build (context = repo root). Secrets and junk never enter an image.
+**/.env
+config/api-keys.env
+**/.git
 **/node_modules
 **/dist
-**/.env
-**/.git
 **/__pycache__
-brain
-ava
+**/*.pyc
+**/scratch
+**/models_cache
+**/usage.json
+**/feedback.jsonl
+**/avatar.json
 docs

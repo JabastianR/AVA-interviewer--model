@@ -9,9 +9,9 @@
 6. Added `/api/health` (redis / chroma mode / mongo) for Docker health checks.
 
 ## Docker
-7. Dockerfile – models are now baked into the image (the `.env` forces offline mode, so they must exist), CPU-only torch, Kokoro weights downloaded at build, Node + JDK added for the local code runner, healthcheck added.
+7. Dockerfile – models are now baked into the image (`config/engine-settings.env` forces offline mode, so they must exist), CPU-only torch, Kokoro weights downloaded at build, Node + JDK added for the local code runner, healthcheck added.
 8. docker-compose – Judge0 had no Postgres (could not start) → optional profile; Chroma and Redis now persistent with volumes and health checks; Chroma image pinned; services wait for healthy dependencies.
-9. `.env` – mixed CRLF and `KEY = value` spacing normalised so compose reads it correctly; WHISPER_* added.
+9. Env files normalised (CRLF, `KEY = value`, quotes) and split into `config/api-keys.env` (secrets) + settings files.
 
 ## Frontend
 10. Added `@heygen/liveavatar-web-sdk` for Ava's dock. (Unused LiveKit packages were left in place on purpose; nothing was removed.)
@@ -29,3 +29,6 @@ Original zip contained live keys in `.env` and the full `.git` history. Rotate t
 
 # How the two projects were combined
 See `HOW_IT_WORKS.md`. Ava's page is the interview room; the Mock-Live engine is her brain; nginx gives one origin and a shared password; the original React room remains at `/classic/`.
+
+# Project restructure
+The project is now organised as `frontend/`, `backend/`, `ai/`, `config/` (all keys), `gateway/`, `docs/`. See `PROJECT-STRUCTURE.md`. Docker builds use the repo root as context; the engine image merges `backend/interview-engine` and `ai` into one `/app`, so no Python import was changed.

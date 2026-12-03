@@ -13,7 +13,7 @@
 6. **Report.** `completed` carries the report; Ava says the closing line, the report card appears, PDF at `/api/interview/{id}/download-pdf`.
 7. **Resilience.** Three automatic reconnects; session state lives in Redis.
 
-## The human-voice layer (brain/agents/human_voice.py)
+## The human-voice layer (ai/agents/human_voice.py)
 Persona, rotating question moves, varied reactions and lengths, real conversation context, anti-repetition with regeneration and
 a varied fallback pool. It is used by technical questions, HR questions, the greeting, the coding introduction, rephrase, skip
 and silence lines and the goodbye.
