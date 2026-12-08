@@ -1,0 +1,165 @@
+# PRODUCTION stack for thousands of students (about 12,000 a week, interviews of up to 2 hours).
+#
+#   docker compose -f docker-compose.prod.yml up -d --build --wait
+#
+# What is different from docker-compose.yml:
+#   * FOUR interview-engine containers (brain1..brain4) instead of one. The gateway sends each student to the same engine
+#     every time (by session id), and every engine keeps its sessions in the shared Redis, so any engine can take over.
+#   * Redis and ChromaDB are tuned for many sessions, with persistent disks.
+#   * Ava's server runs voice-only by default (the paid HeyGen video avatar is OFF unless you choose to pay for it).
+#   * Resource limits so one busy container cannot starve the others.
+# Run it on a real server (or two). Docker Desktop on a laptop is for development. Sizing: docs/SCALING.md.
+name: ava-suite-prod
+
+x-engine: &engine
+  build:
+    context: .
+    dockerfile: backend/interview-engine/Dockerfile
+  restart: unless-stopped
+  env_file:
+      - ./config/api-keys.env.example
+      - ./config/engine-settings.env.example
+      - path: ./config/api-keys.env
+        required: false
+      - path: ./config/engine-settings.env
+        required: false
+  environment: &engine-env
+    REDIS_URL: redis://redis:6379/0
+    CHROMA_SERVER_HOST: chroma
+    CHROMA_SERVER_PORT: "8000"
+    JUDGE0_URL: ${JUDGE0_URL:-http://judge0:2358}
+    HF_HUB_OFFLINE: "1"
+    TRANSFORMERS_OFFLINE: "1"
+    TTS_ENABLED: "false"            # Ava speaks in the student's browser; no server-side voice needed
+    PRELOAD_SPEECH: "false"
+    INTERVIEW_TOTAL_MINUTES: ${INTERVIEW_TOTAL_MINUTES:-60}
+    GEMINI_MAX_CONCURRENT: ${GEMINI_MAX_CONCURRENT:-300}
+    RESUME_WORKERS: ${RESUME_WORKERS:-3}
+  depends_on:
+    redis:
+      condition: service_healthy
+    chroma:
+      condition: service_healthy
+  expose:
+    - "9001"
+  deploy:
+    resources:
+      limits:
+        cpus: "2.0"
+        memory: 3g
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${PUBLIC_PORT:-8080}:80"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    volumes:
+      - ./gateway/prod/00-brain-routing.conf:/etc/nginx/conf.d/00-brain-routing.conf:ro
+    depends_on:
+      ava:
+        condition: service_healthy
+      brain1: {condition: service_healthy}
+      brain2: {condition: service_healthy}
+      brain3: {condition: service_healthy}
+      brain4: {condition: service_healthy}
+
+  ava:
+    build:
+      context: .
+      dockerfile: backend/ava-server/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./config/api-keys.env.example
+      - ./config/ava-settings.env.example
+      - path: ./config/api-keys.env
+        required: false
+      - path: ./config/ava-settings.env
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DATA_DIR: /data
+      LIVE_INTERVIEW: "true"
+      TRUST_PROXY: "true"
+      ACCESS_PASSWORD: ${ACCESS_PASSWORD:-}
+      # Video avatar = paid per minute per student. Empty key = every student gets Ava's free built-in voice mode.
+      # To pay for the video avatar anyway, put LIVEAVATAR_API_KEY_PROD in .env (see docs/SCALING.md before you do).
+      LIVEAVATAR_API_KEY: ${LIVEAVATAR_API_KEY_PROD:-}
+      LIVEAVATAR_SANDBOX: ${LIVEAVATAR_SANDBOX_PROD:-false}
+      DAILY_MINUTES: ${AVATAR_DAILY_MINUTES:-0}
+    volumes:
+      - ava-data:/data
+      - ava-knowledge:/app/knowledge
+    expose:
+      - "8000"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+
+  brain1:
+    <<: *engine
+    container_name: ava-brain1
+    hostname: brain1
+  brain2:
+    <<: *engine
+    container_name: ava-brain2
+    hostname: brain2
+  brain3:
+    <<: *engine
+    container_name: ava-brain3
+    hostname: brain3
+  brain4:
+    <<: *engine
+    container_name: ava-brain4
+    hostname: brain4
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "3gb", "--maxmemory-policy", "volatile-lru", "--tcp-backlog", "1024"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+    volumes:
+      - chroma-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/8000'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3g
+
+volumes:
+  ava-data:
+  ava-knowledge:
+  redis-data:
+  chroma-data:

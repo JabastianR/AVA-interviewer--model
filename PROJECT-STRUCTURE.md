@@ -14,13 +14,15 @@ ava-suite/
 │   ├── ava-settings.env        ← Ava: models, avatar/voice ids, credit limits
 │   └── engine-settings.env     ← interview engine: Gemini model, database name, offline flags
 │
+├── docker-compose.prod.yml     ← the big setup: 4 engines + tuned Redis/Chroma (12,000 students a week)
+├── tools/loadtest/             ← simulate hundreds of students without AI credits
 ├── frontend/                   ← 🖥 WHAT THE USER SEES
 │   ├── ava-ui/                 ← Ava's page: the interview room (main screen)
 │   │   ├── index.html          ← layout and styles
 │   │   ├── src/main.js         ← Ava: avatar, voice, microphone, captions, chat
 │   │   ├── src/interview.js    ← the live interview: session bar, camera, code workspace, anti-cheat, report
 │   │   └── app.js              ← built bundle (npm run build)
-│   └── classic-room/           ← the original Mock-Live React room (3D Jarvis HUD), at /classic/
+│   └── classic-room/           ← Mock-Live React app: landing + details pages (built as the site's front door, /) and the original room (/classic/)
 │
 ├── backend/                    ← ⚙ SERVERS
 │   ├── ava-server/             ← Ava's server: avatar session, credits, chat, speech-to-text, documents
@@ -38,7 +40,7 @@ ava-suite/
 │   ├── rag/                    ← ChromaDB resume search, concept graph
 │   └── services/               ← Gemini client, speech-to-text (Whisper), text-to-speech (Kokoro)
 │
-├── gateway/                    ← nginx: one URL, routing, password check
+├── gateway/                    ← nginx: one URL, static pages, routing, spreads students over the engines, password check
 └── docs/                       ← HOW_IT_WORKS, COMPONENTS, CHANGES
 ```
 

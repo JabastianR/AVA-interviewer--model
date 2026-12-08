@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="theme-color" content="#1c120d">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ava - AI Mock Interviewer</title>
 <style>
-:root{--bg:#0a101d;--card:#111a2e;--line:#243253;--tx:#e8eef9;--mut:#8f9cba;--acc:#2dd4bf;--bad:#f87171}
+:root{--bg:#1c120d;--card:#2a1b14;--line:#4a3426;--tx:#f6ede0;--mut:#c4ad96;--acc:#e0a24a;--bad:#e8806c}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--tx);font-family:Inter,"Segoe UI",system-ui,sans-serif}
@@ -18,14 +19,14 @@ h1 span{color:var(--mut);font-weight:400;font-size:14px;margin-left:8px}
 main{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(320px,1fr);gap:20px;padding:18px 22px;max-width:1680px;margin:0 auto;align-items:start}
 @media(max-width:760px){main{grid-template-columns:1fr;padding:12px}header{padding:10px 12px}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-#stage{position:relative;aspect-ratio:16/9;max-height:calc(100vh - 185px);width:100%;background:radial-gradient(circle at 50% 30%,#1b2a55,#05080f 75%)}
+#stage{position:relative;aspect-ratio:16/9;max-height:calc(100vh - 185px);width:100%;background:radial-gradient(circle at 50% 30%,#3b2a20,#100905 75%)}
 @media(max-width:760px){#stage{max-height:none}}
 video{width:100%;height:100%;object-fit:cover;display:none}
 video.live{display:block}
 #ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);padding:20px;text-align:center}
 video.live+#ph{display:none}
-#voiceStage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 35%,#1a2e5a,#080e1c 78%)}
-.ava-ring{width:136px;height:136px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#192b52,#0f1a33);border:2px solid #2b4275;box-shadow:0 0 0 0 rgba(45,212,191,0);transition:border-color .2s,box-shadow .2s,transform .2s}
+#voiceStage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:radial-gradient(circle at 50% 35%,#3b2a20,#170e0a 78%)}
+.ava-ring{width:136px;height:136px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,#3b2a20,#2a1b14);border:2px solid #6b4a35;box-shadow:0 0 0 0 rgba(224,162,74,0);transition:border-color .2s,box-shadow .2s,transform .2s}
 #voiceStage.talking .ava-ring{border-color:var(--acc);animation:avaPulse 1.2s ease-in-out infinite}
 .ava-wave{display:flex;align-items:center;gap:5px;height:22px}
 .ava-wave i{display:block;width:4px;height:6px;border-radius:4px;background:var(--mut);transition:background .2s}
@@ -36,17 +37,17 @@ video.live+#ph{display:none}
 #voiceStage.talking .ava-wave i:nth-child(5){animation-delay:.18s}
 .ava-title{font-size:17px;font-weight:650;color:var(--tx)}
 .ava-sub{font-size:13px;color:var(--mut);max-width:380px}
-@keyframes avaPulse{0%,100%{box-shadow:0 0 0 0 rgba(45,212,191,.35);transform:scale(1)}50%{box-shadow:0 0 0 18px rgba(45,212,191,0);transform:scale(1.03)}}
+@keyframes avaPulse{0%,100%{box-shadow:0 0 0 0 rgba(224,162,74,.35);transform:scale(1)}50%{box-shadow:0 0 0 18px rgba(224,162,74,0);transform:scale(1.03)}}
 @keyframes avaBar{0%,100%{height:6px}50%{height:20px}}
-#banner{position:absolute;left:12px;right:12px;bottom:12px;background:#0a101dee;border:1px solid var(--acc);border-radius:10px;padding:10px 14px;text-align:center;font-size:14px;cursor:pointer;z-index:4}
+#banner{position:absolute;left:12px;right:12px;bottom:12px;background:#1c120dee;border:1px solid var(--acc);border-radius:10px;padding:10px 14px;text-align:center;font-size:14px;cursor:pointer;z-index:4}
 #caps{position:absolute;left:8%;right:8%;bottom:14px;text-align:center;z-index:3;pointer-events:none}
 #caps span{display:inline-block;background:#000b;color:#fff;padding:6px 12px;border-radius:8px;font-size:clamp(14px,1.6vw,22px);line-height:1.4}
 #ctl{position:absolute;top:10px;right:10px;display:flex;gap:6px;z-index:5}
-#ctl button{padding:6px 10px;background:#0a101dcc}
+#ctl button{padding:6px 10px;background:#1c120dcc}
 #ctl button.on{border-color:var(--acc);color:var(--acc)}
 #stopTalk{border-color:var(--bad)!important;color:var(--bad)}
 .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px}
-button,select,input[type=text]{background:#16233f;color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font:inherit;font-size:14px}
+button,select,input[type=text]{background:#35241b;color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 14px;font:inherit;font-size:14px}
 button{cursor:pointer;font-weight:600}
 button:hover:not(:disabled){border-color:var(--acc)}
 button:disabled{opacity:.45;cursor:not-allowed}
@@ -64,20 +65,31 @@ label{font-size:13px;color:var(--mut)}
 #kb p{margin:6px 0 0;color:var(--mut)}
 #log{flex:1;min-height:0;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;font-size:15px;line-height:1.5;scrollbar-width:thin;scrollbar-color:#33437f transparent}
 .m{max-width:88%;padding:9px 13px;border-radius:12px;overflow-wrap:anywhere;white-space:pre-wrap}
-.me{align-self:flex-end;background:#1d3a6b}
-.ai{align-self:flex-start;background:#1a2745;border:1px solid var(--line)}
+.me{align-self:flex-end;background:#5a3d2b}
+.ai{align-self:flex-start;background:#3b2a20;border:1px solid var(--line)}
 .sys{align-self:center;color:var(--mut);font-size:13px;text-align:center}
-.card-msg{align-self:flex-start;background:#0f2a2e;border:1px solid #1f5f5a;white-space:normal}
+.card-msg{align-self:flex-start;background:#2d2216;border:1px solid #8a5a2b;white-space:normal}
 .card-msg b{display:block;margin-bottom:2px}
 .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;white-space:normal}
-.chip{font-size:12px;padding:2px 8px;border-radius:99px;background:#16233f;border:1px solid var(--line);color:var(--mut)}
+.chip{font-size:12px;padding:2px 8px;border-radius:99px;background:#35241b;border:1px solid var(--line);color:var(--mut)}
 .fb{padding:1px 7px;font-size:12px;background:transparent}
 .fb.sel{border-color:var(--acc)}
 #sug{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 8px}
 #sug button{font-size:13px;font-weight:500;padding:5px 10px;border-radius:99px}
 #row{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}
+/* ---- arrival from the Mock-Live landing + details pages ---- */
+#beginOverlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 30%,#3b2a20,#140b07 75%);padding:20px}
+#beginOverlay[hidden]{display:none}
+#beginBox{max-width:520px;text-align:center;display:grid;gap:14px;padding:34px 30px;border:1px solid var(--line);border-radius:20px;background:#2a1b14ee;box-shadow:0 20px 60px #0008}
+#beginBox h2{margin:0;font-size:26px;color:var(--tx)}
+#beginBox p{margin:0;color:var(--mut);line-height:1.5}
+#beginBtn{font-size:18px;padding:14px 26px;background:var(--acc);color:#2a1608;border:0;border-radius:14px;font-weight:800;cursor:pointer}
+#beginBtn:hover{filter:brightness(1.08)}
+a#homeLink{color:var(--mut);text-decoration:none;font-size:13px;border:1px solid var(--line);border-radius:9px;padding:6px 10px}
+a#homeLink:hover{color:var(--tx);border-color:var(--acc)}
+
 /* ---- live interview (Ava is the interviewer, Mock-Live is her brain) ---- */
-#liveBtn{background:var(--acc);color:#04201c;border-color:var(--acc)}
+#liveBtn{background:var(--acc);color:#2a1608;border-color:var(--acc)}
 #liveEnd{border-color:var(--bad);color:var(--bad)}
 #liveTimer{font-size:13px;color:var(--acc);font-variant-numeric:tabular-nums}
 #camBtn.on{border-color:var(--acc);color:var(--acc)}
@@ -87,12 +99,12 @@ label{font-size:13px;color:var(--mut)}
 #livePanel input[type=text],#livePanel select{width:100%}
 #livePanel p{margin:0;color:var(--mut)}
 #sbar{position:absolute;left:10px;top:10px;right:210px;z-index:5;display:flex;gap:5px;flex-wrap:wrap;align-items:center;pointer-events:none}
-#sbar .ph{font-size:11px;padding:2px 9px;border-radius:99px;background:#0a101dcc;border:1px solid var(--line);color:var(--mut)}
+#sbar .ph{font-size:11px;padding:2px 9px;border-radius:99px;background:#1c120dcc;border:1px solid var(--line);color:var(--mut)}
 #sbar .ph.now{border-color:var(--acc);color:var(--acc);font-weight:700}
-#sbar .ph.done{color:#6b7da8}
-#sbar .chip{background:#0a101dcc;font-size:11px}
+#sbar .ph.done{color:#a58b74}
+#sbar .chip{background:#1c120dcc;font-size:11px}
 #sbar .chip.warn{border-color:var(--bad);color:var(--bad)}
-#brainBox{position:absolute;left:10px;top:44px;z-index:5;width:210px;background:#0a101dd9;border:1px solid var(--line);border-radius:10px;font-size:12px}
+#brainBox{position:absolute;left:10px;top:44px;z-index:5;width:210px;background:#1c120dd9;border:1px solid var(--line);border-radius:10px;font-size:12px}
 #brainBox header{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border:0;font-weight:700;color:var(--acc);gap:6px}
 #brainBox header button{padding:0 6px;font-size:12px;background:transparent}
 #brainBody{padding:0 8px 8px;display:grid;gap:3px}
@@ -106,13 +118,13 @@ label{font-size:13px;color:var(--mut)}
 #codeHead b{flex:1;font-size:15px}
 #codeClock{font-variant-numeric:tabular-nums;color:var(--acc);font-size:13px}
 #codeClock.warn{color:var(--bad)}
-#codeDesc{font-size:13px;color:#cbd6ee;white-space:pre-wrap;max-height:26%;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;background:#0c1426}
+#codeDesc{font-size:13px;color:#e8d8c4;white-space:pre-wrap;max-height:26%;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:8px;background:#24170f}
 #monacoHost,#codeEd{flex:1;min-height:180px;border:1px solid var(--line);border-radius:9px}
-#codeEd{background:#0a101d;color:#e8eef9;padding:8px;font:13px/1.45 Consolas,Menlo,monospace;tab-size:4;resize:none}
+#codeEd{background:#1c120d;color:#f6ede0;padding:8px;font:13px/1.45 Consolas,Menlo,monospace;tab-size:4;resize:none}
 #codeBtns{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #codeBtns button{padding:6px 12px;font-size:13px}
 #codeAlert{font-size:12px;color:#fbbf24}
-#codeOut{margin:0;font:12px/1.4 Consolas,Menlo,monospace;color:#cfe3ff;white-space:pre-wrap;max-height:22%;overflow:auto;min-height:34px}
+#codeOut{margin:0;font:12px/1.4 Consolas,Menlo,monospace;color:#f1e3cf;white-space:pre-wrap;max-height:22%;overflow:auto;min-height:34px}
 body.coding main{grid-template-columns:minmax(280px,.8fr) minmax(0,2.2fr) minmax(300px,.9fr)}
 body.coding #stage{aspect-ratio:4/3}
 @media(max-width:1100px){body.coding main{grid-template-columns:1fr}#codeWs{height:auto}}
@@ -121,7 +133,7 @@ body.coding #stage{aspect-ratio:4/3}
 .rp-big{font-size:34px;font-weight:800;color:var(--acc)}
 .rp-verdict{color:var(--mut);font-size:13px}
 .rp-row{display:grid;grid-template-columns:72px 1fr 34px;gap:8px;align-items:center}
-.rp-bar{height:7px;border-radius:9px;background:#16233f;overflow:hidden}
+.rp-bar{height:7px;border-radius:9px;background:#35241b;overflow:hidden}
 .rp-bar i{display:block;height:100%;background:var(--acc)}
 .rp-h{margin-top:8px;font-weight:700;color:var(--acc);font-size:13px}
 a.rp-pdf{display:inline-block;margin-top:10px;color:var(--acc);font-weight:700}
@@ -129,9 +141,19 @@ a.rp-pdf{display:inline-block;margin-top:10px;color:var(--acc);font-weight:700}
 #txt{flex:1;min-width:0}
 </style></head>
 <body>
+<div id="beginOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="beginHi">
+  <div id="beginBox">
+    <div style="font-size:42px">🎯</div>
+    <h2 id="beginHi">Your interview is ready</h2>
+    <p id="beginSub"></p>
+    <button id="beginBtn">▶ Begin interview with Ava</button>
+    <p style="font-size:12px">Tip: use headphones and a quiet room. You can answer by voice or by typing.</p>
+  </div>
+</div>
 <header>
   <h1>Ava <span>AI Mock Interviewer</span></h1>
   <div class="hr">
+    <a id="homeLink" href="/" title="Back to the Mock Live start page">⌂ Home</a>
     <select id="role" aria-label="Role"></select>
     <select id="lang" aria-label="Language"></select>
     <span id="meter" title="Live avatar status and usage"></span>
@@ -146,8 +168,8 @@ a.rp-pdf{display:inline-block;margin-top:10px;color:var(--acc);font-weight:700}
       <div id="voiceStage" hidden>
         <div class="ava-ring" aria-hidden="true">
           <svg width="74" height="74" viewBox="0 0 64 64" fill="none">
-            <circle cx="32" cy="23" r="11" stroke="#e8eef9" stroke-width="2.5"/>
-            <path d="M13 52c2.8-9.5 10.1-14 19-14s16.2 4.5 19 14" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round"/>
+            <circle cx="32" cy="23" r="11" stroke="#f6ede0" stroke-width="2.5"/>
+            <path d="M13 52c2.8-9.5 10.1-14 19-14s16.2 4.5 19 14" stroke="#e0a24a" stroke-width="2.5" stroke-linecap="round"/>
           </svg>
         </div>
         <div class="ava-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>

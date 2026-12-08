@@ -25,7 +25,10 @@ from services.tts_service import tts_service
 from services.evaluation_service import EvaluationService
 from services.report_service import ReportService, ReportData
 from agents.feedback_agent import FeedbackAgent
-from agents.graph import InterviewGraphOrchestrator, load_session_state, save_session_state, flush_session_state
+from agents.graph import InterviewGraphOrchestrator, load_session_state, save_session_state, flush_session_state, sweep_sessions, _in_memory_state_store
+from services.gemini_queue import gemini_queue
+import asyncio
+import time as _time
 from debug_router import router as debug_router
 
 # Logging configuration
@@ -79,8 +82,24 @@ async def lifespan(app: FastAPI):
     logger.info("ALL SYSTEMS OPERATIONAL — READY FOR CONCURRENT INTERVIEWS")
     logger.info("="*60)
 
+    # 5. Housekeeping: every few minutes release idle / finished sessions from memory (state stays in Redis)
+    async def _housekeeping():
+        while True:
+            try:
+                await asyncio.sleep(int(os.getenv("SWEEP_INTERVAL_SECONDS", "300")))
+                n = await sweep_sessions()
+                if n:
+                    logger.info(f"🧹 Released {n} idle session(s) from memory")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning(f"housekeeping error: {e}")
+    sweeper = asyncio.create_task(_housekeeping())
+    app.state.started_at = _time.time()
+
     yield
 
+    sweeper.cancel()
     logger.info("Shutting down services...")
     await RedisClient.close()
     await MongoDB.close_db()
@@ -129,6 +148,19 @@ async def add_request_id(request: Request, call_next):
             content={"detail": "Internal Server Error", "error": str(exc)},
             headers={"Access-Control-Allow-Origin": "*", "X-Request-ID": req_id}
         )
+
+
+@app.get("/api/metrics")
+async def metrics(request: Request):
+    """Numbers for monitoring one engine replica (sessions in memory, AI calls in flight, failures, uptime)."""
+    return {
+        "uptime_seconds": int(_time.time() - getattr(request.app.state, "started_at", _time.time())),
+        "sessions_in_memory": len(_in_memory_state_store),
+        "gemini_in_flight": gemini_queue.in_flight,
+        "gemini_calls": gemini_queue.total_calls,
+        "gemini_failures": gemini_queue.total_failures,
+        "gemini_queue_timeouts": gemini_queue.queue_timeouts,
+    }
 
 
 @app.get("/api/health")
@@ -199,7 +231,9 @@ async def start_interview_session(
 
     pdf_bytes = None
     if file:
-        pdf_bytes = await file.read()
+        pdf_bytes = await file.read(MAX_RESUME_BYTES + 1)
+        if len(pdf_bytes) > MAX_RESUME_BYTES:
+            raise HTTPException(status_code=413, detail=f"The resume file is too large (limit {MAX_RESUME_BYTES // 1048576} MB).")
 
     # 1. Initialize LangGraph State & Resume Intake
     state = await InterviewGraphOrchestrator.initialize_session(
@@ -276,6 +310,10 @@ async def get_interview_report(session_id: str):
     raise HTTPException(status_code=404, detail="Evaluation report not available yet")
 
 
+MAX_RESUME_BYTES = int(os.getenv("MAX_RESUME_MB", "8")) * 1024 * 1024
+_pdf_slots = asyncio.Semaphore(int(os.getenv("PDF_WORKERS", "2")))
+
+
 @app.get("/api/interview/{session_id}/download-pdf")
 async def download_interview_pdf(session_id: str):
     """Generates and streams structured PDF feedback report."""
@@ -313,7 +351,8 @@ async def download_interview_pdf(session_id: str):
         topic_coverage_summary=report_dict.get("topic_coverage_summary")
     )
 
-    pdf_bytes = ReportService.generate_pdf(report_data)
+    async with _pdf_slots:                                   # PDF + chart rendering is CPU heavy: a few at a time, off the event loop
+        pdf_bytes = await asyncio.to_thread(ReportService.generate_pdf, report_data)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",

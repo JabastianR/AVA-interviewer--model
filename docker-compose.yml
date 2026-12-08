@@ -3,7 +3,7 @@
 name: ava-suite
 
 services:
-  # ───────── 1. GATEWAY — the single door (nginx); also serves the original Mock-Live React room at /classic/ ─────────
+  # ───────── 1. GATEWAY — the single door (nginx): Mock-Live landing + details pages at /, Ava at /interview/, original room at /classic/ ─────────
   gateway:
     build:
       context: .
@@ -12,6 +12,10 @@ services:
     restart: unless-stopped
     ports:
       - "${PUBLIC_PORT:-8080}:80"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     depends_on:
       ava:
         condition: service_healthy
@@ -31,8 +35,12 @@ services:
     container_name: ava-body
     restart: unless-stopped
     env_file:
-      - ./config/api-keys.env
-      - ./config/ava-settings.env
+      - ./config/api-keys.env.example
+      - ./config/ava-settings.env.example
+      - path: ./config/api-keys.env
+        required: false
+      - path: ./config/ava-settings.env
+        required: false
     environment:
       HOST: 0.0.0.0
       PORT: "8000"
@@ -54,8 +62,12 @@ services:
     container_name: ava-brain
     restart: unless-stopped
     env_file:
-      - ./config/api-keys.env
-      - ./config/engine-settings.env
+      - ./config/api-keys.env.example
+      - ./config/engine-settings.env.example
+      - path: ./config/api-keys.env
+        required: false
+      - path: ./config/engine-settings.env
+        required: false
     environment:
       REDIS_URL: redis://redis:6379/0
       CHROMA_SERVER_HOST: chroma

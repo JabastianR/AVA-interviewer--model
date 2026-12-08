@@ -6,15 +6,17 @@ from models.interview_state import InterviewSessionState, TopicUnit
 logger = logging.getLogger(__name__)
 
 # Total interview budget: 60 minutes (1-hour live interview)
-TOTAL_INTERVIEW_SECONDS = 60 * 60
+import os
+TOTAL_INTERVIEW_SECONDS = int(os.getenv("INTERVIEW_TOTAL_MINUTES", "60")) * 60   # one setting shared with graph.py
 
 # Phase duration budgets (seconds)
+_SCALE = TOTAL_INTERVIEW_SECONDS / 3600.0          # 1.0 for a 60-minute interview, 2.0 for a 2-hour one
 PHASE_BUDGETS: Dict[str, float] = {
-    "INTRO":     3  * 60,   # 3 min
-    "TECHNICAL": 30 * 60,   # 30 min (slots 1–8)
-    "CODING":    15 * 60,   # 15 min (slot 9)
-    "HR":        9  * 60,   # 9 min  (slots 10–12)
-    "WRAP_UP":   3  * 60,   # 3 min
+    "INTRO":     3  * 60 * _SCALE,   # 3 min  (at 60 minutes total)
+    "TECHNICAL": 30 * 60 * _SCALE,   # 30 min (slots 1–8)
+    "CODING":    15 * 60 * _SCALE,   # 15 min (slot 9)
+    "HR":        9  * 60 * _SCALE,   # 9 min  (slots 10–12)
+    "WRAP_UP":   3  * 60 * _SCALE,   # 3 min
 }
 
 PHASE_WEIGHTS: Dict[str, float] = {

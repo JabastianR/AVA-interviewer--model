@@ -95,15 +95,40 @@ export function createInterview(h) {
       const r = await fetch('/api/interview/start', { method: 'POST', body: fd });
       if (!r.ok) { let t = ''; try { t = (await r.json()).detail || ''; } catch (_) {} throw new Error(t || ('server answered ' + r.status)); }
       const j = await r.json();
-      Object.assign(S, { sid: j.sessionId, active: true, waiting: true, ending: false, retries: 0, reportShown: false, challengeKey: '', phase: 'INTRO', qIndex: 0, violations: 0, dept: j.department_label || dept, pacing: '' });
-      S.startedAt = Date.now(); clearInterval(S.timerT); S.timerT = setInterval(tick, 1000);
-      h.onActive(true); setUi(true); tick(); camOn();
-      h.sys('Interview started · ' + S.dept + (j.total_topics_queued ? ' · ' + j.total_topics_queued + ' topics from your resume' : ''));
-      connect();
+      beginSession(j, dept, true);
     } catch (e) {
-      h.sys('Could not start the interview: ' + e.message + '. Is the "brain" container running? (docker compose ps)');
+      h.sys('We could not start your interview (' + e.message + '). Please wait a moment and try again.');
       h.setStatus('Interview engine unavailable', 'bad');
     } finally { $('liveStart').disabled = false; $('liveStart').textContent = 'Start interview'; }
+  }
+
+  /** Opens the live session on the engine's reply. `wantCam`: show the candidate camera preview. */
+  function beginSession(j, deptFallback, wantCam) {
+    Object.assign(S, { sid: j.sessionId, active: true, waiting: true, ending: false, retries: 0, reportShown: false, challengeKey: '', phase: 'INTRO', qIndex: 0, violations: 0, dept: j.department_label || deptFallback || '', pacing: '' });
+    S.startedAt = Date.now(); clearInterval(S.timerT); S.timerT = setInterval(tick, 1000);
+    h.onActive(true); setUi(true); tick(); if (wantCam) camOn();
+    h.sys('Interview started · ' + S.dept + (j.total_topics_queued ? ' · ' + j.total_topics_queued + ' topics from your resume' : ''));
+    connect();
+  }
+
+  /* ---- Arrival from Mock-Live's landing + details pages (?session=...) ---- */
+  function readHandoff() {
+    const q = new URLSearchParams(location.search); const sid = q.get('session');
+    if (!sid || !/^[0-9a-fA-F-]{8,64}$/.test(sid)) return null;
+    let hs = {}; try { hs = JSON.parse(sessionStorage.getItem('ava_handoff') || '{}'); } catch (_) {}
+    if (hs.sessionId && hs.sessionId !== sid) hs = {};
+    return { sessionId: sid, name: hs.name || '', departmentLabel: hs.departmentLabel || '', totalTopics: hs.totalTopics, camera: q.get('camera') === '1' || !!hs.camera };
+  }
+  function showBegin() {
+    const hd = readHandoff(); if (!hd || S.active) return false;
+    $('beginHi').textContent = hd.name ? 'Hi ' + hd.name + ', your interview is ready' : 'Your interview is ready';
+    $('beginSub').textContent = (hd.departmentLabel ? hd.departmentLabel + ' · ' : '') + 'Ava has read your details and will ask you questions out loud. Allow your microphone when the browser asks.';
+    $('beginOverlay').hidden = false;
+    $('beginBtn').onclick = () => {                          // the click is also what lets the browser play Ava's voice
+      $('beginOverlay').hidden = true;
+      beginSession({ sessionId: hd.sessionId, department_label: hd.departmentLabel, total_topics_queued: hd.totalTopics }, hd.departmentLabel, hd.camera);
+    };
+    return true;
   }
 
   function setUi(on) {
@@ -312,5 +337,6 @@ export function createInterview(h) {
     },
     stop,
     available(on) { $('liveBtn').hidden = !on; },
+    checkHandoff: showBegin,
   };
 }

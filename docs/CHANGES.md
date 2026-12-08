@@ -30,5 +30,18 @@ Original zip contained live keys in `.env` and the full `.git` history. Rotate t
 # How the two projects were combined
 See `HOW_IT_WORKS.md`. Ava's page is the interview room; the Mock-Live engine is her brain; nginx gives one origin and a shared password; the original React room remains at `/classic/`.
 
+16. `ai/services/gemini_queue.py` raised on non-rate-limit Gemini errors (invalid or revoked key, network down), which crashed the live interview turn. It now fails soft: callers use varied fallback questions and the report still completes. The log says to check `GEMINI_API_KEY` in `config/api-keys.env`.
+
 # Project restructure
 The project is now organised as `frontend/`, `backend/`, `ai/`, `config/` (all keys), `gateway/`, `docs/`. See `PROJECT-STRUCTURE.md`. Docker builds use the repo root as context; the engine image merges `backend/interview-engine` and `ai` into one `/app`, so no Python import was changed.
+
+# Landing + details pages, and scale for 12,000 students a week
+- Mock-Live's first two pages (landing, details) now open the site at `/` and hand over to Ava at `/interview/` (`start.html`, `src/start-main.jsx`, `vite.start.config.js`, Begin screen in Ava's page).
+- Ava's page recoloured to Mock-Live's coffee palette; Home link added.
+- Engine: Gemini limits configurable and no longer capped at 60 calls a minute; bounded thread pool, queue/call timeouts, jittered retries; LRU cache.
+- Engine: resume parsing/indexing off the event loop and bounded; Chroma collections deleted when sessions end; idle sessions released from memory; Redis checkpoints; `/api/metrics`; upload size cap.
+- Engine: fixed a lost-update race where background scoring overwrote newer session state; the last answer is now part of the report.
+- Gateway: nginx tuned for thousands of connections, dynamic DNS, static serving, session-id based engine selection, 3-hour WebSocket timeout.
+- `docker-compose.prod.yml` with four engines; `tools/loadtest`; `docs/SCALING.md`.
+- `INTERVIEW_TOTAL_MINUTES` makes the interview length configurable (60 default, 120 for two hours).
+- Ava server limits (`RATE_LIMIT`, `SESSION_RATE_LIMIT`, `DAILY_MINUTES`) raised in the production setup.

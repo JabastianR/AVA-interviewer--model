@@ -1,6 +1,7 @@
 import os
 import io
 import uuid
+import asyncio
 import logging
 from typing import Tuple, List, Dict, Any
 from pypdf import PdfReader
@@ -13,13 +14,30 @@ from rag.concept_graph import concept_graph
 
 logger = logging.getLogger(__name__)
 
+# ── Scale: CPU-heavy work (PDF parsing, embeddings) must never block the event loop that serves every live interview.
+# It runs in worker threads, and at most RESUME_WORKERS jobs run at once per replica, the rest wait their turn.
+MAX_RESUME_PAGES = int(os.getenv("MAX_RESUME_PAGES", "6"))
+_HEAVY_SEM = None
+
+
+def _heavy_sem() -> asyncio.Semaphore:
+    global _HEAVY_SEM
+    if _HEAVY_SEM is None:
+        _HEAVY_SEM = asyncio.Semaphore(int(os.getenv("RESUME_WORKERS", "3")))
+    return _HEAVY_SEM
+
+
+async def run_heavy(fn, *args):
+    async with _heavy_sem():
+        return await asyncio.to_thread(fn, *args)
+
 def extract_text_from_pdf(pdf_bytes: bytes) -> str:
     """Extract text from PDF using pdfplumber with fallback to pypdf."""
     text = ""
     # Try pdfplumber
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages:
+            for page in pdf.pages[:MAX_RESUME_PAGES]:        # a resume is 1-3 pages; cap to protect the server
                 page_text = page.extract_text()
                 if page_text:
                     text += page_text + "\n"
@@ -29,7 +47,7 @@ def extract_text_from_pdf(pdf_bytes: bytes) -> str:
     if not text.strip():
         try:
             reader = PdfReader(io.BytesIO(pdf_bytes))
-            for page in reader.pages:
+            for page in reader.pages[:MAX_RESUME_PAGES]:
                 page_text = page.extract_text()
                 if page_text:
                     text += page_text + "\n"
@@ -45,7 +63,7 @@ class ResumeIntakeAgent:
     """
     @staticmethod
     async def process_resume(session_id: str, pdf_bytes: bytes, role: str = "Software Engineer") -> Tuple[CandidateProfile, List[TopicUnit]]:
-        raw_text = extract_text_from_pdf(pdf_bytes)
+        raw_text = await run_heavy(extract_text_from_pdf, pdf_bytes)
         
         # Fallback text if parsing failed completely or scanned image
         if not raw_text.strip():
@@ -176,7 +194,6 @@ Extract a JSON object matching this exact schema:
 
         # 3. Index resume chunks into ChromaDB
         chroma = ChromaService.get_instance()
-        chroma.create_session_collection(session_id)
         
         words = raw_text.split()
         chunks = []
@@ -184,7 +201,13 @@ Extract a JSON object matching this exact schema:
         for i in range(0, len(words), chunk_size):
             chunks.append(" ".join(words[i:i+chunk_size]))
         
-        if chunks:
-            chroma.index_resume_chunks(session_id, chunks)
+        def _index():
+            chroma.create_session_collection(session_id)
+            if chunks:
+                chroma.index_resume_chunks(session_id, chunks)
+        try:
+            await run_heavy(_index)
+        except Exception as e:        # the interview works without resume search; never fail the start because of it
+            logger.warning(f"Resume indexing skipped: {e}")
 
         return profile, coverage_queue

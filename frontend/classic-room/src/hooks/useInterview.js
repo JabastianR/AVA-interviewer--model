@@ -20,7 +20,6 @@ function resolveDomain(role = '') {
 function formatLiveTranscript(text = '') {
   if (!text) return '';
   return text
-    .replace(/\b(myself|i am|this is)\s+(?:gothic|catholic|karthic|karthik|karti|karthi)\b/gi, '$1 Karthi')
     .replace(/\b(?:yellow|yelo|yallo)\s+models?\b/gi, 'YOLO model')
     .replace(/\b(?:yellow|yelo)\b(?=.*(?:detection|object|image|vision|darknet|model|ai|ml))/gi, 'YOLO')
     .replace(/\bllms?\b/gi, (m) => m.toLowerCase() === 'llms' ? 'LLMs' : 'LLM')
@@ -262,6 +261,7 @@ export function useInterview({ sessionConfig, onEnd }) {
   const isListeningRef = useRef(false);
   const speechRestartTimeoutRef = useRef(null);
   const autoSilenceTimerRef = useRef(null);
+  const advanceInFlightRef = useRef(false);
   const advanceRef = useRef(null);
 
   /* ---- Start Browser Live Speech Recognition (Pipeline A: ~100ms Interim Streaming) ---- */
@@ -336,7 +336,7 @@ export function useInterview({ sessionConfig, onEnd }) {
           dispatch({ type: 'UPDATE_USER_TRANSCRIPT', text: spokenText });
 
           // ── 2. Automatic Turn-Taking VAD (Zero-Click Flow) ───────
-          // If candidate finishes an answer (>= 8 chars) and pauses for 1.4s, auto-advance
+          // Wait through ordinary pauses before treating speech as a finished answer.
           if (autoSilenceTimerRef.current) {
             clearTimeout(autoSilenceTimerRef.current);
             autoSilenceTimerRef.current = null;
@@ -344,10 +344,10 @@ export function useInterview({ sessionConfig, onEnd }) {
           if (spokenText.length >= 8 && isListeningRef.current) {
             autoSilenceTimerRef.current = setTimeout(() => {
               if (isListeningRef.current && advanceRef.current) {
-                console.log('🤖 [Auto-VAD] 1.4s natural silence detected after answer — auto-advancing turn.');
+                console.log('🤖 [Auto-VAD] 3s natural silence detected after answer — auto-advancing turn.');
                 advanceRef.current();
               }
-            }, 1400);
+            }, 3000);
           }
         }
       };
@@ -622,6 +622,7 @@ export function useInterview({ sessionConfig, onEnd }) {
         console.log('📩 WebSocket Message Received:', data);
 
         if (data.type === 'question') {
+          advanceInFlightRef.current = false;
           playQuestionAudio(
             data.audio_base64,
             data.question,
@@ -646,6 +647,7 @@ export function useInterview({ sessionConfig, onEnd }) {
             dispatch({ type: 'UPDATE_USER_TRANSCRIPT', text: data.text });
           }
         } else if (data.type === 'reconnected') {
+          advanceInFlightRef.current = false;
           console.log('🔄 Reconnected to active session:', data);
           if (data.question) {
             playQuestionAudio(
@@ -671,6 +673,7 @@ export function useInterview({ sessionConfig, onEnd }) {
             startMicRecording();
           }
         } else if (data.type === 'completed') {
+          advanceInFlightRef.current = false;
           stopTimer();
           if (data.closing_text) {
             playQuestionAudio(data.audio_base64, data.closing_text);
@@ -688,6 +691,7 @@ export function useInterview({ sessionConfig, onEnd }) {
             totalViolations: data.total_violations,
           });
         } else if (data.type === 'error') {
+          advanceInFlightRef.current = false;
           dispatch({ type: 'SET_ERROR', error: data.message });
         }
       } catch (err) {
@@ -770,23 +774,37 @@ export function useInterview({ sessionConfig, onEnd }) {
       autoSilenceTimerRef.current = null;
     }
 
+    if (advanceInFlightRef.current) return;
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
       console.warn('WebSocket not connected');
       return;
     }
 
+    advanceInFlightRef.current = true;
     dispatch({ type: 'SET_EVALUATING' });
 
-    // 1. Get audio blob from recording
-    const audioBlob = await stopMicRecording();
+    try {
+      // 1. Get audio blob from recording
+      const audioBlob = await stopMicRecording();
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        advanceInFlightRef.current = false;
+        console.warn('WebSocket disconnected before the answer could be submitted');
+        return;
+      }
 
-    // 2. Send answer payload over WebSocket
-    if (manualAnswerText && manualAnswerText.trim()) {
-      socketRef.current.send(JSON.stringify({ answer_text: manualAnswerText.trim() }));
-    } else if (audioBlob && audioBlob.size > 0) {
-      socketRef.current.send(audioBlob);
-    } else {
-      socketRef.current.send(JSON.stringify({ answer_text: "[Candidate completed turn]" }));
+      // 2. Send answer payload over WebSocket
+      if (manualAnswerText && manualAnswerText.trim()) {
+        socket.send(JSON.stringify({ answer_text: manualAnswerText.trim() }));
+      } else if (audioBlob && audioBlob.size > 0) {
+        socket.send(audioBlob);
+      } else {
+        socket.send(JSON.stringify({ answer_text: "[Candidate completed turn]" }));
+      }
+    } catch (err) {
+      advanceInFlightRef.current = false;
+      console.error('Failed to submit candidate answer:', err);
+      dispatch({ type: 'SET_ERROR', error: err.message });
     }
 
   }, [stopMicRecording]);

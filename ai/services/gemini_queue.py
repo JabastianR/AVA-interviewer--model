@@ -1,5 +1,9 @@
 import os
 import asyncio
+import functools
+import random
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import hashlib
 import json
@@ -21,18 +25,35 @@ class GeminiRateLimiter:
     """
     _instance: Optional["GeminiRateLimiter"] = None
 
-    def __init__(self, max_concurrent: int = 15, requests_per_minute: int = 60):
-        # Lane-specific semaphores
+    def __init__(self):
+        # ── Scale settings (all overridable in config/engine-settings.env) ──────────────────────────────────────────
+        # The old defaults (15 calls at once, 60 per minute, per process) capped the WHOLE engine at about 30 live
+        # interviews. Real limits now come from your Gemini plan, not from this code.
+        max_concurrent = int(os.getenv("GEMINI_MAX_CONCURRENT", "300"))
+        rpm = int(os.getenv("GEMINI_RPM", "0"))                  # 0 = no client-side limit, the API enforces its own
         self.lane_semaphores = {
-            GeminiLane.INTERACTIVE: asyncio.Semaphore(10),
-            GeminiLane.EVALUATION: asyncio.Semaphore(6),
-            GeminiLane.REPORT: asyncio.Semaphore(4),
+            GeminiLane.INTERACTIVE: asyncio.Semaphore(max(4, int(max_concurrent * 0.6))),
+            GeminiLane.EVALUATION: asyncio.Semaphore(max(2, int(max_concurrent * 0.3))),
+            GeminiLane.REPORT: asyncio.Semaphore(max(2, int(max_concurrent * 0.15))),
         }
         self.global_semaphore = asyncio.Semaphore(max_concurrent)
-        self.rpm_delay = 60.0 / requests_per_minute
+        self.min_spacing = (60.0 / rpm) if rpm > 0 else 0.0
         self.last_call_time = 0.0
         self._lock = asyncio.Lock()
-        
+        # A student must never stare at a frozen screen: if a live question waits longer than this for a free slot,
+        # the interview continues with a built-in question instead.
+        self.interactive_wait = float(os.getenv("GEMINI_QUEUE_WAIT_SECONDS", "20"))
+        self.background_wait = float(os.getenv("GEMINI_BACKGROUND_WAIT_SECONDS", "180"))
+        self.call_timeout = float(os.getenv("GEMINI_CALL_TIMEOUT_SECONDS", "40"))
+        # Blocking SDK calls run in their own big thread pool (the default asyncio pool has only ~5-8 threads)
+        self._pool = ThreadPoolExecutor(max_workers=int(os.getenv("GEMINI_THREADS", str(max_concurrent + 8))),
+                                        thread_name_prefix="gemini")
+        # monitoring counters (see /api/metrics)
+        self.in_flight = 0
+        self.total_calls = 0
+        self.total_failures = 0
+        self.queue_timeouts = 0
+
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
             logger.warning("GEMINI_API_KEY environment variable not set!")
@@ -40,7 +61,8 @@ class GeminiRateLimiter:
             genai.configure(api_key=api_key)
 
         self.model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
-        self._cache: Dict[str, str] = {}
+        self._cache: "OrderedDict[str, str]" = OrderedDict()          # small LRU: never grows without limit
+        self._cache_max = int(os.getenv("GEMINI_CACHE_ENTRIES", "300"))
 
     @classmethod
     def get_instance(cls) -> "GeminiRateLimiter":
@@ -63,55 +85,83 @@ class GeminiRateLimiter:
     ) -> str:
         prompt_hash = self._hash_prompt(f"{system_instruction or ''}::{prompt}")
         if use_cache and prompt_hash in self._cache:
-            logger.info("Serving Gemini response from cache")
+            self._cache.move_to_end(prompt_hash)
             return self._cache[prompt_hash]
 
         lane_sem = self.lane_semaphores.get(lane, self.lane_semaphores[GeminiLane.INTERACTIVE])
+        wait = self.interactive_wait if lane == GeminiLane.INTERACTIVE else self.background_wait
 
-        async with lane_sem:
-            async with self.global_semaphore:
+        # 1) wait for a free slot, but not forever
+        got_lane = got_global = False
+        try:
+            got_lane = await self._acquire(lane_sem, wait)
+            if got_lane:
+                got_global = await self._acquire(self.global_semaphore, wait)
+            if not (got_lane and got_global):
+                self.queue_timeouts += 1
+                logger.warning(f"Gemini queue busy for {wait:.0f}s in lane '{lane}': using the built-in fallback for this turn")
+                return ""
+
+            if self.min_spacing:
                 async with self._lock:
-                    # Minimal spacing delay (0.015s) to prevent request bursts
                     now = asyncio.get_event_loop().time()
-                    elapsed = now - self.last_call_time
-                    min_delay = 0.015
-                    if elapsed < min_delay:
-                        await asyncio.sleep(min_delay - elapsed)
+                    gap = now - self.last_call_time
+                    if gap < self.min_spacing:
+                        await asyncio.sleep(self.min_spacing - gap)
                     self.last_call_time = asyncio.get_event_loop().time()
 
-                model = genai.GenerativeModel(
-                    model_name=self.model_name,
-                    system_instruction=system_instruction
-                )
-
-                backoff = 0.5
+            model = genai.GenerativeModel(model_name=self.model_name, system_instruction=system_instruction)
+            loop = asyncio.get_running_loop()
+            backoff = 0.5
+            self.in_flight += 1
+            self.total_calls += 1
+            try:
                 for attempt in range(max_retries):
                     try:
-                        response = await asyncio.to_thread(
-                            model.generate_content,
-                            prompt,
-                            generation_config={
-                                "temperature": temperature,
-                                "max_output_tokens": max_tokens,
-                            }
-                        )
+                        call = functools.partial(model.generate_content, prompt,
+                                                 generation_config={"temperature": temperature, "max_output_tokens": max_tokens})
+                        response = await asyncio.wait_for(loop.run_in_executor(self._pool, call), timeout=self.call_timeout)
                         text = response.text if response and hasattr(response, "text") else ""
                         if use_cache and text:
                             self._cache[prompt_hash] = text
+                            while len(self._cache) > self._cache_max:
+                                self._cache.popitem(last=False)
                         return text
                     except Exception as e:
                         err_str = str(e).lower()
-                        if "429" in err_str or "503" in err_str or "quota" in err_str or "resource_exhausted" in err_str:
-                            logger.warning(f"Gemini API rate limit hit in lane '{lane}' (Attempt {attempt+1}/{max_retries}): {e}. Retrying in {backoff:.2f}s...")
-                            await asyncio.sleep(backoff)
-                            backoff *= 1.5
+                        timed_out = isinstance(e, asyncio.TimeoutError)
+                        transient = timed_out or any(x in err_str for x in ("429", "503", "500", "quota", "resource_exhausted", "unavailable", "deadline"))
+                        if any(x in err_str for x in ("api key not valid", "api_key_invalid", "permission_denied", "403", "unauthenticated")):
+                            logger.error("Gemini rejected the API key: check GEMINI_API_KEY in config/api-keys.env")
+                            self.total_failures += 1
+                            return ""                                  # retrying a bad key only wastes time
+                        if transient:
+                            logger.warning(f"Gemini {'timeout' if timed_out else 'rate limit / overload'} in lane '{lane}' (attempt {attempt+1}/{max_retries}): {str(e)[:120]}")
                         else:
                             logger.error(f"Gemini API error in lane '{lane}': {e}")
-                            if attempt == max_retries - 1:
-                                raise e
-                            await asyncio.sleep(backoff)
-
+                        if attempt == max_retries - 1:
+                            # never crash a live interview because of an AI error; callers use fallback questions
+                            logger.error("Gemini unavailable after retries")
+                            self.total_failures += 1
+                            return ""
+                        await asyncio.sleep(backoff * (0.5 + random.random()))      # jitter so a burst does not retry in lock-step
+                        backoff *= 1.6
+            finally:
+                self.in_flight -= 1
+        finally:
+            if got_global:
+                self.global_semaphore.release()
+            if got_lane:
+                lane_sem.release()
         return ""
+
+    @staticmethod
+    async def _acquire(sem: asyncio.Semaphore, timeout: float) -> bool:
+        try:
+            await asyncio.wait_for(sem.acquire(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
     async def generate_json(
         self,

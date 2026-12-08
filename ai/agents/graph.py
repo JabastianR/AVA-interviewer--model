@@ -1,7 +1,8 @@
+import os
 import time
 import asyncio
 import logging
-from typing import Dict, Any, Tuple, Optional
+from typing import Dict, Any, Tuple, Optional, List
 from models.interview_state import (
     InterviewSessionState,
     TopicUnit,
@@ -23,7 +24,7 @@ from db.redis_client import RedisClient
 logger = logging.getLogger(__name__)
 
 # ── End-condition limits ─────────────────────────────────────────────────────
-MAX_DURATION_SECONDS    = 62 * 60   # 62-minute hard cap (60 min + 2 min buffer)
+MAX_DURATION_SECONDS    = (int(os.getenv("INTERVIEW_TOTAL_MINUTES", "60")) + 2) * 60   # hard cap = planned length + 2 min buffer
 IDLE_LIMIT_SECONDS      = 180       # 3-minute silence timeout
 RECONNECT_GRACE_SECONDS = 45        # 45-second disconnect grace period
 MAX_CONSECUTIVE_ERRORS  = 3
@@ -32,14 +33,118 @@ _in_memory_state_store: Dict[str, Dict[str, Any]] = {}
 _redis_synced_sessions: set = set()
 
 
+# ── Scale: the in-memory copy is a cache in front of Redis. It must not grow forever (12,000 students a week).
+#   * Redis is checkpointed at most every CHECKPOINT_SECONDS per session (and always on phase changes / completion),
+#     so a crashed or restarted replica loses at most that much progress and any replica can resume a session.
+#   * Sessions that are idle (disconnected / finished) are flushed to Redis and dropped from memory by sweep_sessions().
+CHECKPOINT_SECONDS = int(os.getenv("STATE_CHECKPOINT_SECONDS", "20"))
+ACTIVE_STATE_TTL = int(os.getenv("STATE_TTL_HOURS", "8")) * 3600            # must exceed the longest interview
+FINISHED_STATE_TTL = int(os.getenv("FINISHED_STATE_TTL_HOURS", "24")) * 3600   # keep the report available for a day
+IDLE_EVICT_SECONDS = int(os.getenv("STATE_IDLE_EVICT_MINUTES", "20")) * 60
+MAX_CACHED_SESSIONS = int(os.getenv("MAX_CACHED_SESSIONS", "3000"))
+_state_touched: Dict[str, float] = {}
+_last_redis_write: Dict[str, float] = {}
+
+
+# One lock per live session. A turn (load state -> think -> save state) and the background answer-scoring both change the
+# same session. Without a lock, the scoring task could save an OLD copy of the session after the turn saved the NEW one,
+# silently rolling the interview back (wrong or repeated question, lost progress).
+_session_locks: Dict[str, asyncio.Lock] = {}
+
+
+def session_lock(session_id: str) -> asyncio.Lock:
+    lock = _session_locks.get(session_id)
+    if lock is None:
+        lock = _session_locks[session_id] = asyncio.Lock()
+    return lock
+
+
+class _EvalJob:
+    """One background answer-scoring job. `fut` completes when the slow AI part is done; `applied` guards against
+    applying the same result twice (the final report may apply it early so the LAST answer is included in the report)."""
+    __slots__ = ("fut", "applied", "result", "slot", "phase", "question")
+
+    def __init__(self, slot: int, phase: str, question: str):
+        self.fut = asyncio.get_running_loop().create_future()
+        self.applied = False
+        self.result = None
+        self.slot, self.phase, self.question = slot, phase, question
+
+
+_eval_jobs: Dict[str, List["_EvalJob"]] = {}
+
+
+def _apply_eval(state: "InterviewSessionState", job: "_EvalJob") -> None:
+    """Add one finished scoring result to a session state (pure, no awaits)."""
+    r = job.result
+    if not r:
+        return
+    eval_obj = r["eval_obj"]
+    state.scores[job.slot] = eval_obj
+    if eval_obj not in state.evaluations:
+        state.evaluations.append(eval_obj)
+    for n in r["d_mastered"]:
+        if n not in state.graph_nodes_mastered:
+            state.graph_nodes_mastered.append(n)
+    for n in r["d_struggled"]:
+        if n not in state.graph_nodes_struggled:
+            state.graph_nodes_struggled.append(n)
+    if r["d_topic"] > 0:
+        state.current_topic_index += r["d_topic"]
+    if job.phase == "TECHNICAL":
+        state.tech_slot_scores.append({
+            "slot": job.slot, "question_asked": job.question[:120], "slot_score": eval_obj.quality_score,
+            "follow_up_triggered": eval_obj.needs_followup, "notes_for_report": eval_obj.feedback[:100],
+        })
+        if state.tech_slot_scores:
+            state.cumulative_tech_score = round(sum(x["slot_score"] for x in state.tech_slot_scores) / len(state.tech_slot_scores), 1)
+    elif job.phase == "HR":
+        state.hr_slot_scores.append({
+            "slot": job.slot, "question_asked": job.question[:120], "question_score": eval_obj.quality_score,
+            "notes_for_report": eval_obj.feedback[:100],
+        })
+    job.applied = True
+
+
+async def drain_pending_evals(session_id: Optional[str], state: "InterviewSessionState", timeout: float = 20.0) -> None:
+    """Called before the final report: wait (briefly) for answers still being scored and add them to `state`,
+    so the report includes the candidate's LAST answer too."""
+    jobs = [j for j in _eval_jobs.get(session_id or "", []) if not j.applied]
+    if not jobs:
+        return
+    try:
+        await asyncio.wait_for(asyncio.gather(*[j.fut for j in jobs], return_exceptions=True), timeout=timeout)
+    except asyncio.TimeoutError:
+        pass
+    for j in jobs:
+        if j.result and not j.applied:
+            _apply_eval(state, j)
+
+
+def forget_session(session_id: str) -> None:
+    _eval_jobs.pop(session_id, None)
+    lock = _session_locks.get(session_id)
+    if lock is not None and not lock.locked():
+        _session_locks.pop(session_id, None)
+    _in_memory_state_store.pop(session_id, None)
+    _redis_synced_sessions.discard(session_id)
+    _state_touched.pop(session_id, None)
+    _last_redis_write.pop(session_id, None)
+
+
 async def save_session_state(session_id: str, state: InterviewSessionState, force_redis: bool = False) -> bool:
     state_dict = state.dict()
     _in_memory_state_store[session_id] = state_dict
-    # Write to Redis on phase transitions, completions, or initial session sync
-    if force_redis or session_id not in _redis_synced_sessions:
+    now = time.time()
+    _state_touched[session_id] = now
+    finished = state_dict.get("phase") in ("COMPLETED", "EVALUATION")
+    due = (now - _last_redis_write.get(session_id, 0.0)) >= CHECKPOINT_SECONDS
+    # Write to Redis on phase transitions, completions, first sync, and at most every CHECKPOINT_SECONDS otherwise
+    if force_redis or session_id not in _redis_synced_sessions or due:
         _redis_synced_sessions.add(session_id)
+        _last_redis_write[session_id] = now
         key = f"session_state:{session_id}"
-        return await RedisClient.set_json(key, state_dict, ttl=86400)
+        return await RedisClient.set_json(key, state_dict, ttl=FINISHED_STATE_TTL if finished else ACTIVE_STATE_TTL)
     return True
 
 
@@ -48,7 +153,9 @@ async def flush_session_state(session_id: str) -> bool:
     state_dict = _in_memory_state_store.get(session_id)
     if state_dict:
         key = f"session_state:{session_id}"
-        return await RedisClient.set_json(key, state_dict, ttl=86400)
+        finished = state_dict.get("phase") in ("COMPLETED", "EVALUATION")
+        _last_redis_write[session_id] = time.time()
+        return await RedisClient.set_json(key, state_dict, ttl=FINISHED_STATE_TTL if finished else ACTIVE_STATE_TTL)
     return False
 
 
@@ -59,9 +166,49 @@ async def load_session_state(session_id: str) -> Optional[InterviewSessionState]
         state_dict = await RedisClient.get_json(key)
         if state_dict:
             _in_memory_state_store[session_id] = state_dict
+            _state_touched[session_id] = time.time()
     if state_dict:
         return InterviewSessionState(**state_dict)
     return None
+
+
+async def sweep_sessions() -> int:
+    """Drop idle sessions from memory (after saving them to Redis) and delete their ChromaDB collection.
+    Called every few minutes by the engine. Returns how many sessions were released."""
+    now = time.time()
+    released = 0
+    redis_ok = RedisClient.client is not None
+    for sid, touched in list(_state_touched.items()):
+        d = _in_memory_state_store.get(sid) or {}
+        finished = d.get("phase") in ("COMPLETED", "EVALUATION")
+        idle_limit = IDLE_EVICT_SECONDS if not finished else min(IDLE_EVICT_SECONDS, 600)
+        if now - touched < idle_limit:
+            continue
+        if redis_ok:
+            await flush_session_state(sid)
+            # The flush above awaits Redis. If the student answered in the meantime, the state is newer than what was just
+            # flushed, so it must stay in memory: only forget the session when nothing was saved during the flush.
+            if _state_touched.get(sid) == touched:
+                forget_session(sid)
+                released += 1
+            else:
+                continue
+        # no Redis: keep the state (it is the only copy), memory is bounded by MAX_CACHED_SESSIONS below
+        if finished or redis_ok:
+            try:
+                from rag.chroma_service import ChromaService
+                await asyncio.to_thread(ChromaService.get_instance().delete_session_collection, sid)
+            except Exception:
+                pass
+    if len(_in_memory_state_store) > MAX_CACHED_SESSIONS:       # last-resort bound
+        for sid, touched_at in sorted(_state_touched.items(), key=lambda kv: kv[1])[: len(_in_memory_state_store) - MAX_CACHED_SESSIONS]:
+            if redis_ok:
+                await flush_session_state(sid)
+                if _state_touched.get(sid) != touched_at:
+                    continue
+            forget_session(sid)
+            released += 1
+    return released
 
 
 def check_end_conditions(state: InterviewSessionState) -> Optional[str]:
@@ -233,47 +380,53 @@ class InterviewGraphOrchestrator:
         topic_unit: Optional[TopicUnit],
         slot_index: int,
         phase: str,
+        job: "_EvalJob",
     ):
-        """Asynchronously evaluates candidate answer in the background without blocking conversation turn-taking."""
+        """Scores one answer in the background without blocking the conversation.
+        Stage 1 (slow, no lock): ask the AI on a private snapshot.  Stage 2 (instant, under the session lock): add the
+        result to the LATEST state. This never overwrites progress the interview made while the AI was thinking."""
         try:
-            curr_state = await load_session_state(session_id)
-            if not curr_state:
+            snap = await load_session_state(session_id)
+            if not snap:
                 return
-            eval_obj, curr_state = await EvaluatorAgent.evaluate_answer(
-                state=curr_state,
-                question=question,
-                answer=answer,
-                topic_unit=topic_unit,
+            before = (len(snap.graph_nodes_mastered), len(snap.graph_nodes_struggled), snap.current_topic_index)
+            eval_obj, snap = await EvaluatorAgent.evaluate_answer(
+                state=snap, question=question, answer=answer, topic_unit=topic_unit,
             )
-            curr_state.scores[slot_index] = eval_obj
-            if eval_obj not in curr_state.evaluations:
-                curr_state.evaluations.append(eval_obj)
-            if phase == "TECHNICAL":
-                curr_state.tech_slot_scores.append({
-                    "slot": slot_index,
-                    "question_asked": question[:120],
-                    "slot_score": eval_obj.quality_score,
-                    "follow_up_triggered": eval_obj.needs_followup,
-                    "notes_for_report": eval_obj.feedback[:100],
-                })
-                if curr_state.tech_slot_scores:
-                    curr_state.cumulative_tech_score = round(
-                        sum(s["slot_score"] for s in curr_state.tech_slot_scores) / len(curr_state.tech_slot_scores), 1
-                    )
-            elif phase == "HR":
-                curr_state.hr_slot_scores.append({
-                    "slot": slot_index,
-                    "question_asked": question[:120],
-                    "question_score": eval_obj.quality_score,
-                    "notes_for_report": eval_obj.feedback[:100],
-                })
-            await save_session_state(session_id, curr_state, force_redis=True)
-            logger.info(f"⚡ [Async Evaluator]: Background scoring completed for slot {slot_index} (Quality: {eval_obj.quality_score}/10)")
+            job.result = {
+                "eval_obj": eval_obj,
+                "d_mastered": list(snap.graph_nodes_mastered[before[0]:]),
+                "d_struggled": list(snap.graph_nodes_struggled[before[1]:]),
+                "d_topic": snap.current_topic_index - before[2],
+            }
         except Exception as eval_err:
             logger.warning(f"Background evaluation error on slot {slot_index}: {eval_err}")
+        finally:
+            if not job.fut.done():
+                job.fut.set_result(True)                 # lets a waiting final report continue even if scoring failed
+        if not job.result:
+            return
+        try:
+            async with session_lock(session_id):
+                if not job.applied:
+                    curr_state = await load_session_state(session_id)
+                    if curr_state:
+                        _apply_eval(curr_state, job)
+                        await save_session_state(session_id, curr_state, force_redis=True)
+                        logger.info(f"⚡ [Async Evaluator]: Background scoring completed for slot {slot_index} (Quality: {job.result['eval_obj'].quality_score}/10)")
+        finally:
+            jobs = _eval_jobs.get(session_id)
+            if jobs and job in jobs and job.applied:
+                jobs.remove(job)
 
     @staticmethod
-    async def step_turn(
+    async def step_turn(session_id: str, *args, **kwargs):
+        """One candidate turn, executed while holding the session's lock (see session_lock)."""
+        async with session_lock(session_id):
+            return await InterviewGraphOrchestrator._step_turn_locked(session_id, *args, **kwargs)
+
+    @staticmethod
+    async def _step_turn_locked(
         session_id: str,
         candidate_answer: str = "",
         code_submission: Optional[Dict[str, Any]] = None,
@@ -646,6 +799,8 @@ the way a person would when someone looks confused. Keep it short (one or two se
                 current_topic = state.current_slot_topic
                 eval_slot = state.slot_index
                 eval_phase = state.phase
+                eval_job = _EvalJob(eval_slot, eval_phase, state.current_question or "")
+                _eval_jobs.setdefault(session_id, []).append(eval_job)
                 asyncio.create_task(
                     InterviewGraphOrchestrator._run_async_evaluation(
                         session_id=session_id,
@@ -654,6 +809,7 @@ the way a person would when someone looks confused. Keep it short (one or two se
                         topic_unit=current_topic,
                         slot_index=eval_slot,
                         phase=eval_phase,
+                        job=eval_job,
                     )
                 )
 

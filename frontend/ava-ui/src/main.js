@@ -47,6 +47,9 @@ let capSec = 0, usedSec = 0, creditsPerMin = 2, capped = false, whisperOK = fals
 let sttMode = 'browser', bargeOn = false, ccOn = true, currentAbort = null, capText = [];
 let vad = null;
 const VAD_TH = 0.02;
+const BROWSER_ANSWER_IDLE_MS = 3000;
+let browserAnswerParts = [];
+let browserAnswerTimer = null;
 const ttsUtterances = new Set();
 
 const lang = () => LANGS.find(l => l[0] === $('lang').value) || LANGS[0];
@@ -242,6 +245,24 @@ function interruptAvatar() {
 }
 
 /* ---------------- speech in: browser ---------------- */
+function clearBrowserAnswer() {
+  if (browserAnswerTimer) {
+    clearTimeout(browserAnswerTimer);
+    browserAnswerTimer = null;
+  }
+  browserAnswerParts = [];
+}
+
+function scheduleBrowserAnswer() {
+  if (browserAnswerTimer) clearTimeout(browserAnswerTimer);
+  browserAnswerTimer = setTimeout(() => {
+    browserAnswerTimer = null;
+    const text = browserAnswerParts.join(' ').replace(/\s+/g, ' ').trim();
+    browserAnswerParts = [];
+    if (text) ask(text);
+  }, BROWSER_ANSWER_IDLE_MS);
+}
+
 function maybeListen() {
   if (sttMode !== 'browser') return;
   if (isConnected() && !muted && !listening && !fatal && !busy && (!speaking || bargeOn)) listen();
@@ -249,15 +270,45 @@ function maybeListen() {
 function listen() {
   if (!SR) { fatal = true; log('sys', 'Voice input needs Chrome or Edge. You can type instead.'); return; }
   rec = new SR(); rec.lang = lang()[0]; rec.interimResults = true;
+  const finalResults = [];
   rec.onstart = () => { listening = true; if (!speaking) setStatus('Listening…', 'ok'); };
   rec.onresult = e => {
-    const r = e.results[e.results.length - 1], t = r[0].transcript;
-    if (speaking && bargeOn && t.trim().length >= 8) interruptAvatar();
+    const r = e.results[e.results.length - 1], lastText = r[0].transcript;
+    let interim = '';
+    const firstChangedResult = typeof e.resultIndex === 'number' ? e.resultIndex : 0;
+    for (let i = firstChangedResult; i < e.results.length; i++) {
+      const item = e.results[i];
+      if (item.isFinal) finalResults[i] = item[0].transcript.trim();
+      else interim += item[0].transcript;
+    }
+    const finalText = finalResults.filter(Boolean).join(' ');
+    const text = [finalText, interim.trim()].filter(Boolean).join(' ').trim();
+
+    if (speaking && bargeOn && lastText.trim().length >= 8) interruptAvatar();
     if (speaking) return;
-    $('txt').value = t;
-    if (r.isFinal) { $('txt').value = ''; ask(t); }
+    $('txt').value = text;
+    if (liveOn) {
+      if (text && browserAnswerTimer) {
+        clearTimeout(browserAnswerTimer);
+        browserAnswerTimer = null;
+      }
+      return;
+    }
+    if (r.isFinal) { $('txt').value = ''; ask(text); }
   };
-  rec.onend = () => { listening = false; if (isConnected() && !speaking && !busy) setStatus(onlineStatusText(), 'ok'); setTimeout(maybeListen, 300); };
+  rec.onend = () => {
+    listening = false;
+    if (liveOn) {
+      const segment = finalResults.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+      if (segment) {
+        browserAnswerParts.push(segment);
+        $('txt').value = '';
+      }
+      if (browserAnswerParts.length) scheduleBrowserAnswer();
+    }
+    if (isConnected() && !speaking && !busy) setStatus(onlineStatusText(), 'ok');
+    setTimeout(maybeListen, 300);
+  };
   rec.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
       fatal = true; log('sys', 'Microphone blocked. Allow mic access for this site, then press the mic button.');
@@ -277,7 +328,7 @@ async function startVad() {
     const AC = window.AudioContext || window.webkitAudioContext, ac = new AC();
     if (ac.state === 'suspended') ac.resume().catch(() => {});
     const an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
-    vad = { stream, ac, an, buf: new Float32Array(an.fftSize), mr: null, chunks: [], rec: false, voiced: 0, silent: 0, t0: 0, mime: '' };
+    vad = { stream, ac, an, buf: new Float32Array(an.fftSize), mr: null, chunks: [], rec: false, pending: false, voiced: 0, silent: 0, mime: '' };
     vad.timer = setInterval(vadTick, 50);
     if (!speaking) setStatus('Listening…', 'ok');
   } catch (e) {
@@ -295,6 +346,7 @@ function stopVad() {
 }
 function vadTick() {
   const v = vad; if (!v) return;
+  if (v.pending) return;
   if (v.ac.state === 'suspended') { v.ac.resume().catch(() => {}); return; }
   v.an.getFloatTimeDomainData(v.buf);
   let s = 0; for (let i = 0; i < v.buf.length; i++) s += v.buf[i] * v.buf[i];
@@ -305,10 +357,10 @@ function vadTick() {
   }
   if (loud) { v.voiced += 50; v.silent = 0; } else v.silent += 50;
   if (bargeOn && speaking && v.voiced >= 300) interruptAvatar();
-  if (v.silent >= 900 || Date.now() - v.t0 > 15000) endUtterance(v);
+  if (v.silent >= 3000) endUtterance(v);
 }
 function startUtterance(v) {
-  const chunks = []; v.chunks = chunks; v.voiced = 50; v.silent = 0; v.t0 = Date.now();
+  const chunks = []; v.chunks = chunks; v.voiced = 50; v.silent = 0;
   try {
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
     v.mime = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
@@ -316,13 +368,15 @@ function startUtterance(v) {
     v.mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     v.mr.start(); v.rec = true;
     if (!speaking) setStatus('Listening…', 'ok');
-  } catch (e) { v.rec = false; log('sys', 'Recording is not available in this browser: ' + e.message); }
+  } catch (e) { v.rec = false; v.pending = false; log('sys', 'Recording is not available in this browser: ' + e.message); }
 }
 function endUtterance(v) {
   v.rec = false;
   const mr = v.mr, chunks = v.chunks, voiced = v.voiced, mime = (mr && mr.mimeType) || v.mime || 'audio/webm';
+  if (!mr) { v.pending = false; return; }
+  v.pending = true;
   mr.onstop = async () => {
-    if (voiced < 250) return;
+    if (voiced < 250) { v.pending = false; return; }
     setStatus('Thinking…', 'wait');
     try {
       const r = await fetch('/api/stt?lang=' + lang()[2], { method: 'POST', headers: { 'Content-Type': mime.split(';')[0] }, body: new Blob(chunks, { type: mime }) });
@@ -332,8 +386,13 @@ function endUtterance(v) {
       if (text.length > 1 && !/^(thank you\.?|thanks for watching\.?|you|bye\.?)$/i.test(text)) ask(text);
       else if (isConnected() && !speaking) setStatus(onlineStatusText(), 'ok');
     } catch (e) { log('sys', 'Voice error: ' + e.message); if (isConnected()) setStatus(onlineStatusText(), 'ok'); }
+    finally { v.pending = false; }
   };
-  try { mr.stop(); } catch (_) {}
+  try { mr.stop(); }
+  catch (e) {
+    v.pending = false;
+    log('sys', 'Could not finish recording: ' + e.message);
+  }
 }
 function applyEngine() {
   if (!isConnected() || muted) { stopVad(); return; }
@@ -347,7 +406,11 @@ const interview = createInterview({
   setStatus,
   touch: () => armIdle(),
   sys: t => log('sys', t),
-  onActive: on => { liveOn = on; if (on) { $('sug').innerHTML = ''; } },
+  onActive: on => {
+    liveOn = on;
+    if (on) $('sug').innerHTML = '';
+    else clearBrowserAnswer();
+  },
   say: text => { const c = clean(text); if (!c) return; transcript.push({ role: 'Ava', text: c }); speakOrQueue([c], true); }
 });
 
@@ -381,7 +444,12 @@ async function ask(text) {
   if (asleep && mode === 'video' && !booting && !capped) { asleep = false; attempts = 0; boot(); }
   if (liveOn) {                       // a live interview is running: this answer belongs to Ava's interview brain
     if (speaking || busy) interruptAvatar();
-    if (interview.answer(text)) { log('me', text); transcript.push({ role: 'You', text }); }
+    clearBrowserAnswer();
+    if (interview.answer(text)) {
+      log('me', text); transcript.push({ role: 'You', text });
+      stopRec();
+      stopVad();
+    }
     return;
   }
   if (speaking || busy) interruptAvatar();
@@ -742,6 +810,7 @@ async function init() {
   capSec = +cfg.cap_seconds || 0; usedSec = +cfg.used_seconds || 0; creditsPerMin = +cfg.credits_per_min || 2; whisperOK = !!cfg.whisper;
   renderMeter();
   interview.available(!!cfg.live_interview);
+  if (cfg.live_interview) interview.checkHandoff();
   const roles = cfg.roles && cfg.roles.length ? cfg.roles : [{ id: 'mock-interviewer', name: 'Mock Interviewer' }];
   roles.forEach(r => { const o = document.createElement('option'); o.value = r.id; o.textContent = r.name; $('role').appendChild(o); });
   const savedRole = store.get('ava_role_v2', 'mock-interviewer');

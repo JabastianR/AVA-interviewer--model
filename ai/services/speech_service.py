@@ -122,7 +122,7 @@ def _is_hallucinated_no_speech(text: str) -> bool:
 def clean_transcript(text: str) -> str:
     """
     Clean raw speech transcript:
-    - Fix accent / speech-to-text acoustic phonetic misinterpretations (e.g. yellow model -> YOLO model, gothic -> Karthi)
+    - Fix common technical-term acoustic misinterpretations (e.g. yellow model -> YOLO model)
     - Remove disfluencies / stutter fillers ("um", "uh", "er", "ah")
     - Deduplicate accidental back-to-back repeated words ("the the", "is is")
     - Normalize technical terms casing (e.g., python -> Python, api -> API, fast api -> FastAPI)
@@ -134,10 +134,6 @@ def clean_transcript(text: str) -> str:
 
     # 1. Phonetic & Accent Misrecognition Corrections (AI / ML / SWE terminology)
     phonetic_fixes = [
-        # Self-intro name & intro acoustic fixes
-        (r'\b(myself|i am|this is)\s+(?:gothic|catholic|karthic|karthik|karti|karthi)\b', r'\1 Karthi'),
-        (r'\b(?:gothic|catholic)\b(?=.*(?:agent|model|project|developer|engineer|college|student))', 'Karthi'),
-        
         # AI / ML / Computer Vision fixes
         (r'\b(?:yellow|yelo|yallo)\s+models?\b', 'YOLO model'),
         (r'\b(?:yellow|yelo)\b(?=.*(?:detection|object|image|vision|darknet|bounding|vgg|resnet|cnn))', 'YOLO'),
@@ -398,9 +394,8 @@ class SpeechService:
 
         try:
             default_prompt = (
-                "Technical interview recording with candidate Karthi covering multi-agent systems, "
-                "LLM, LLMs, LangChain, RAG, Vector DB, YOLO models, object detection, PyTorch, TensorFlow, "
-                "FastAPI, React, Python, Java, SQL, REST API, MongoDB, PostgreSQL, Kubernetes, Docker, DSA, OOP."
+                "Technical interview covering software engineering, programming languages, databases, APIs, "
+                "cloud systems, and machine learning."
             )
 
             prompt = (
@@ -419,7 +414,7 @@ class SpeechService:
                     temperature=0.0,
                     condition_on_previous_text=False,
                     vad_filter=True,
-                    vad_parameters=dict(min_silence_duration_ms=250),
+                    vad_parameters=dict(min_silence_duration_ms=2000),
                     compression_ratio_threshold=2.4,
                     no_speech_threshold=0.6,
                     log_prob_threshold=-1.0,
@@ -438,7 +433,7 @@ class SpeechService:
                         temperature=0.0,
                         condition_on_previous_text=False,
                         vad_filter=True,
-                        vad_parameters=dict(min_silence_duration_ms=250),
+                        vad_parameters=dict(min_silence_duration_ms=2000),
                         compression_ratio_threshold=2.4,
                         no_speech_threshold=0.6,
                         log_prob_threshold=-1.0,

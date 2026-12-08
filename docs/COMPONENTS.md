@@ -56,3 +56,14 @@ nginx: `/` and Ava's API go to Ava, `/api/interview/*` and `/ws/*` to the brain,
 
 ## Ava page additions – `frontend/ava-ui/src/interview.js` + `frontend/ava-ui/index.html`
 Setup form, WebSocket client, session bar, brain panel, camera preview, Monaco code workspace with 15-minute clock, anti-cheat telemetry, skip/end, reconnect, full report card with PDF link.
+
+## Added for the landing/details pages and scale
+| File | Job |
+|---|---|
+| `frontend/classic-room/start.html`, `src/start-main.jsx`, `vite.start.config.js` | builds Mock-Live's landing + details pages (the original `StartOverlay`) as the site's front door and hands the session to Ava |
+| `frontend/ava-ui/src/interview.js` (`beginSession`, `showBegin`) | arrival screen and session start/resume in Ava's room |
+| `gateway/nginx-main.conf`, `conf.d/default.conf`, `conf.d/00-brain-routing.conf`, `prod/00-brain-routing.conf` | high-connection nginx, static pages, engine selection by session id |
+| `ai/agents/graph.py` (`session_lock`, `_EvalJob`, `sweep_sessions`) | no lost updates, idle-session release, Redis checkpoints |
+| `ai/services/gemini_queue.py` | scalable Gemini client (limits, timeouts, thread pool, LRU cache, metrics) |
+| `docker-compose.prod.yml` | four engines, tuned Redis/Chroma, voice-only Ava by default |
+| `tools/loadtest/` | fake-AI engine + load generator |

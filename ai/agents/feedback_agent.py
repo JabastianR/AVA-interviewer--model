@@ -39,6 +39,11 @@ class FeedbackAgent:
 
     @staticmethod
     async def generate_report(state: InterviewSessionState) -> Dict[str, Any]:
+        try:                                    # include the candidate's LAST answer, which may still be being scored
+            from agents.graph import drain_pending_evals
+            await drain_pending_evals(getattr(state, "session_id", None), state)
+        except Exception as _e:
+            logger.debug(f"drain_pending_evals skipped: {_e}")
         scores = state.scores
         evals = state.evaluations
         dept = getattr(state, "department", None) or getattr(state, "domain", "CSE")

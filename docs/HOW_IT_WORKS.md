@@ -1,23 +1,35 @@
-# How Ava and the Mock-Live brain work together
+# How it works
 
 ```
- You ──voice/typing──► Ava's page (ava-body) ── interview.js ──WebSocket──► gateway ──► BRAIN (ava-brain)
-  ▲                         │ face, voice, captions, camera, code workspace            Gemini · Redis · ChromaDB
-  └─────── Ava speaks ◄─────┘◄── question / code result / report ◄─────────────────────┘
+ Student's browser
+   1. /            Mock-Live landing page            (static, nginx)
+   2. /            Mock-Live details page            (same app): name, role, intro, resume, camera
+          |  presses Start -> POST /api/interview/start  ->  the engine reads the resume and creates the session
+          v  browser moves to  /interview/?session=<id>
+   3. /interview/  Ava's room: she asks every question out loud, listens, shows the code workspace, camera, report
+          |  WebSocket /ws/interview/<id>
+          v
+   gateway (nginx) --picks the engine from the session id--> brain1..4 (interview engine)
+                                                              |-- Gemini (questions, scoring, report)
+                                                              |-- Redis (live session state, shared by all engines)
+                                                              '-- ChromaDB (resume search)
 ```
-1. **Start.** The form posts your resume to `/api/interview/start`. The brain parses it, builds the topic plan, stores resume chunks in ChromaDB and the session in Redis. The page opens `WS /ws/interview/{id}?tts=0` (`tts=0` = Ava speaks, the brain skips its own Kokoro audio) and sends `ready_signal`.
-2. **Ears.** Whatever you say or type reaches `ask()` in `main.js`; while an interview runs it is forwarded as `{answer_text}` instead of going to the normal chat model. Extra speech while the brain is thinking is ignored.
-3. **Mouth.** Each `question` message goes through Ava's normal speaking path, so lip-sync, captions, interrupt and voice-mode fallback all work.
-4. **Coding.** Phase `CODING` opens the workspace (Monaco from jsDelivr, plain editor if offline). Run, Submit and Hint are `code_run`, `code_submission`, `request_hint`; results come back as `code_result`.
-5. **Integrity.** Tab switch, blur during coding and large pastes send `proctor_event` (at most one per 15 s); the brain answers `proctor_warning` and the 🛡 counter updates.
-6. **Report.** `completed` carries the report; Ava says the closing line, the report card appears, PDF at `/api/interview/{id}/download-pdf`.
-7. **Resilience.** Three automatic reconnects; session state lives in Redis.
 
-## The human-voice layer (ai/agents/human_voice.py)
-Persona, rotating question moves, varied reactions and lengths, real conversation context, anti-repetition with regeneration and
-a varied fallback pool. It is used by technical questions, HR questions, the greeting, the coding introduction, rephrase, skip
-and silence lines and the goodbye.
+**Pages 1 and 2** are Mock-Live's own `StartOverlay` component, unchanged, built as a small separate app
+(`frontend/classic-room/start.html`, `src/start-main.jsx`). It only does what the original did before the room opened: it sends the
+form to the engine. Then it stores the session id and moves the browser to Ava.
 
-## Bugs fixed in the brain while doing this
-`graph.py` missing imports; internal `__CODING_PHASE__` marker could be spoken when a candidate said "I don't know" or stayed
-silent on the last technical question; reactions referred to the previous answer because scoring runs in the background.
+**Page 3 (Ava)** shows a "Begin interview" screen (one click, which also lets the browser play her voice), connects the WebSocket
+and runs the interview. Mock-Live's features are on her screen: session bar, brain panel, camera, Monaco code workspace with run /
+submit / hint, anti-cheat alerts, skip/end and the scored report with PDF.
+
+**One interview, many machines.** The last character of the session id decides which engine container serves the student, so the
+same student always reaches the same engine. All session state is also kept in Redis (checkpoint every 20 s and at every phase
+change), so a refresh, a dropped connection or a restarted engine resumes on the same question.
+
+**The interview engine** is split in two folders that Docker merges: `backend/interview-engine` (API, WebSocket, Redis/Mongo, PDF reports)
+and `ai` (agents, ChromaDB search, Gemini client). Question wording comes from `ai/agents/human_voice.py` (varied question
+styles and reactions, no repeated openings).
+
+**Safety nets** (see `docs/SCALING.md`): Gemini calls have timeouts, retries and a queue limit; if the AI is slow or down, Ava continues
+with built-in questions. Resume reading runs in worker threads. Idle sessions are saved to Redis and released from memory.

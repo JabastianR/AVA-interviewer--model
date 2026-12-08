@@ -2,6 +2,8 @@
 config/api-keys.env
 .env
 **/.env
+config/*.env
+!config/*.env.example
 
 # ---- generated / local ----
 node_modules/
